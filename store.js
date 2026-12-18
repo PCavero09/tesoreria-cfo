@@ -26,8 +26,8 @@ export const CATEGORIES = {
 
 export function createInitialState() {
   return {
-    version: 3,
-    theme: 'dark',
+    version: 4,
+    theme: 'light',
     updatedAt: new Date().toISOString(),
     usdRate: USD_RATE_EST,
     emergencyGoal: 1000,

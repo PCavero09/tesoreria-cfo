@@ -17,9 +17,10 @@ let state = loadState();
 let currentView = 'dashboard';
 let currentTxType = 'expense';
 let txFilterType = 'all';
+let numpadRaw = '';
 
 const VIEW_TITLES = {
-  dashboard: 'Resumen',
+  dashboard: 'Mi Billetera',
   transactions: 'Movimientos',
   cards: 'Tarjetas',
   cfo: 'Auditor CFO',
@@ -27,23 +28,26 @@ const VIEW_TITLES = {
 };
 
 const SVG = {
-  sun: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
-  moon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
-  income: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`,
-  expense: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>`,
-  card: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>`,
+  sun: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+  moon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+  plus: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  send: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>`,
+  swap: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>`,
+  dots: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>`,
+  income: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  expense: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>`,
+  card: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>`,
   trash: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>`
 };
 
 const viewContainer = document.getElementById('viewContainer');
 const viewTitle = document.getElementById('viewTitle');
-const currentDateLabel = document.getElementById('currentDateLabel');
 const toastEl = document.getElementById('toast');
 
 function showToast(msg) {
   toastEl.textContent = msg;
   toastEl.classList.add('show');
-  setTimeout(() => toastEl.classList.remove('show'), 2600);
+  setTimeout(() => toastEl.classList.remove('show'), 2500);
 }
 
 function todayISO() {
@@ -58,16 +62,16 @@ function resolveTheme(pref) {
   if (pref === 'system') {
     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
-  return pref === 'light' ? 'light' : 'dark';
+  return pref === 'dark' ? 'dark' : 'light';
 }
 
 function applyTheme(pref, persist = false) {
-  const themePref = pref || state.theme || 'dark';
+  const themePref = pref || state.theme || 'light';
   const resolved = resolveTheme(themePref);
   document.documentElement.setAttribute('data-theme', resolved);
 
   const meta = document.getElementById('metaThemeColor');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f2f2f7' : '#000000');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f4f4f7' : '#090a0e');
 
   const btn = document.getElementById('themeToggleBtn');
   if (btn) btn.innerHTML = resolved === 'light' ? SVG.moon : SVG.sun;
@@ -92,7 +96,7 @@ function animateCounters() {
       el.textContent = formatPEN(target);
       return;
     }
-    const duration = 380;
+    const duration = 420;
     const t0 = performance.now();
     function frame(now) {
       const p = Math.min(1, (now - t0) / duration);
@@ -102,14 +106,6 @@ function animateCounters() {
       else el.textContent = formatPEN(target);
     }
     requestAnimationFrame(frame);
-  });
-}
-
-function updateHeaderDate() {
-  currentDateLabel.textContent = new Date().toLocaleDateString('es-PE', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short'
   });
 }
 
@@ -129,7 +125,7 @@ function updateSyncStatusUI() {
 
 function switchView(view) {
   currentView = view;
-  viewTitle.textContent = VIEW_TITLES[view] || 'Tesorería';
+  viewTitle.textContent = VIEW_TITLES[view] || 'Mi Billetera';
   document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
@@ -170,8 +166,8 @@ function renderCashFlowChart(m) {
     <svg viewBox="0 0 ${w} ${h}" class="svg-chart" role="img" aria-label="Proyección">
       <defs>
         <linearGradient id="cfGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#0a84ff" stop-opacity="0.28"/>
-          <stop offset="100%" stop-color="#0a84ff" stop-opacity="0.01"/>
+          <stop offset="0%" stop-color="#2563eb" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#2563eb" stop-opacity="0.01"/>
         </linearGradient>
       </defs>
       <line x1="${padX}" y1="${h - padY}" x2="${w - padX}" y2="${h - padY}" stroke="var(--chart-grid)" />
@@ -180,7 +176,7 @@ function renderCashFlowChart(m) {
       ${coords
         .map(
           (c) => `
-        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="var(--accent)" stroke="var(--bg-card)" stroke-width="1.5" />
+        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="var(--accent)" stroke="var(--surface-solid)" stroke-width="1.5" />
         <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="var(--chart-label)" font-size="9.5" font-weight="600">S/${Math.round(c.val)}</text>
         <text x="${c.x.toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="var(--text-muted)" font-size="9.5">${c.label}</text>
       `
@@ -193,7 +189,7 @@ function renderCashFlowChart(m) {
 function renderDonutChart(entries) {
   const total = entries.reduce((s, [, v]) => s + v, 0);
   if (total <= 0) return '';
-  const colors = ['#0a84ff', '#30d158', '#ff9f0a', '#ff453a', '#bf5af2', '#64d2ff'];
+  const colors = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2'];
   const r = 44;
   const circ = 2 * Math.PI * r;
   let offset = 0;
@@ -239,71 +235,91 @@ function renderDashboard() {
   const urgentCards = state.accounts.filter(
     (a) => a.kind === 'credit' && a.strategy !== 'cancelled' && a.balance > 0
   );
-  const recentTx = state.transactions.slice(0, 4);
-  const efPct = Math.min(100, (m.emergencyFund / (state.emergencyGoal || 1000)) * 100);
-
-  const shortBrief =
-    briefing.level === 'danger'
-      ? 'Liquidar Ripley y AMEX (20–21 Dic)'
-      : briefing.level === 'warn'
-      ? 'Proteger caja hasta el 07 Ene'
-      : 'Tesorería al día';
+  const recentTx = state.transactions.slice(0, 5);
 
   return `
-    <div class="briefing-banner ${briefing.level}">
-      <div>
-        <div class="briefing-title">${shortBrief}</div>
-        <div class="briefing-detail">Urgente: ${formatPEN(m.urgentDecDebt)} · Libre: ${formatPEN(m.freeCashAfterUrgent)}</div>
-      </div>
-      <button class="btn btn-sm btn-ghost" data-goto="cards">Ver</button>
+    <!-- Top Horizontal Account Pills (Matching Reference) -->
+    <div class="account-pills-row">
+      <button class="acc-pill" data-goto="cards">
+        <span class="acc-pill-dot" style="background:#16a34a">S/</span>
+        <span class="acc-pill-meta">
+          <span class="acc-pill-label">PEN · Débito</span>
+          <span class="acc-pill-val">${formatPEN(m.mainLiquid)}</span>
+        </span>
+      </button>
+      <button class="acc-pill" data-goto="cards">
+        <span class="acc-pill-dot" style="background:#dc2626">TC</span>
+        <span class="acc-pill-meta">
+          <span class="acc-pill-label">Deuda Total</span>
+          <span class="acc-pill-val">${formatPEN(m.totalDebtPEN)}</span>
+        </span>
+      </button>
+      <button class="acc-pill" data-goto="cards">
+        <span class="acc-pill-dot" style="background:#d97706">EF</span>
+        <span class="acc-pill-meta">
+          <span class="acc-pill-label">Emergencia</span>
+          <span class="acc-pill-val">${formatPEN(m.emergencyFund)}</span>
+        </span>
+      </button>
+      <button class="acc-pill-add" id="pillAddAccount" aria-label="Nueva tarjeta o cuenta">
+        ${SVG.plus}
+      </button>
     </div>
 
-    <section class="kpi-grid">
-      <div class="kpi-card">
-        <span class="kpi-label">Liquidez</span>
-        <span class="kpi-value mono text-accent" data-count-to="${m.mainLiquid}">${formatPEN(m.mainLiquid)}</span>
-        <span class="kpi-sub">Libre ${formatPEN(m.freeCashAfterUrgent)}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Deuda</span>
-        <span class="kpi-value mono text-danger" data-count-to="${m.totalDebtPEN}">${formatPEN(m.totalDebtPEN)}</span>
-        <span class="kpi-sub">Dic ${formatPEN(m.urgentDecDebt)}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Tope / día</span>
-        <span class="kpi-value mono text-primary" data-count-to="${m.dailySafeCap}">${formatPEN(m.dailySafeCap)}</span>
-        <span class="kpi-sub">${m.daysToPayday}d al sueldo</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Emergencia</span>
-        <span class="kpi-value mono text-warn" data-count-to="${m.emergencyFund}">${formatPEN(m.emergencyFund)}</span>
-        <div class="progress-track" style="margin-top:4px">
-          <div class="progress-fill" style="width:${efPct}%;background:var(--warn)"></div>
-        </div>
-        <span class="kpi-sub">Meta ${formatPEN(state.emergencyGoal)}</span>
+    <!-- HERO BALANCE (Huge & Visible) -->
+    <section class="hero-balance">
+      <span class="hero-label">Liquidez disponible</span>
+      <div class="hero-amount" data-count-to="${m.mainLiquid}">${formatPEN(m.mainLiquid)}</div>
+      <div class="hero-sub-pills">
+        <span class="badge badge-accent">Tope ${formatPEN(m.dailySafeCap)}/día</span>
+        <span class="badge ${briefing.level === 'danger' ? 'badge-danger' : 'badge-neutral'}">
+          ${m.urgentDecDebt > 0 ? `Urgente Dic: ${formatPEN(m.urgentDecDebt)}` : `Libre: ${formatPEN(m.freeCashAfterUrgent)}`}
+        </span>
       </div>
     </section>
 
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">Proyección</h3>
-        <span class="badge badge-accent">18 Dic – 10 Ene</span>
+    <!-- 4 Quick Action Tiles (Matching Reference: Add, Send, Convert, More) -->
+    <section class="quick-actions-grid">
+      <button class="qa-tile primary" id="qaAddExpense">
+        ${SVG.plus}
+        <span>Registrar</span>
+      </button>
+      <button class="qa-tile" id="qaPayCard">
+        ${SVG.send}
+        <span>Pagar TC</span>
+      </button>
+      <button class="qa-tile" id="qaAddIncome">
+        ${SVG.swap}
+        <span>Cobré</span>
+      </button>
+      <button class="qa-tile" data-goto="cfo">
+        ${SVG.dots}
+        <span>Auditar</span>
+      </button>
+    </section>
+
+    <!-- Transactions List (Frosted Individual Cards) -->
+    <section>
+      <div class="section-header">
+        <h3 class="section-title">Movimientos</h3>
+        <button class="pill-link" data-goto="transactions">Ver todos</button>
       </div>
-      <div class="chart-wrap">
-        ${renderCashFlowChart(m)}
+      <div class="list-stack">
+        ${recentTx.map(renderTxRow).join('')}
       </div>
     </section>
 
+    <!-- Upcoming Due Cards & Cashflow Projection -->
     <section class="grid-2">
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Vencimientos</h3>
-          <span class="badge badge-danger">Sin mínimos</span>
+          <span class="badge badge-danger">Cero mínimos</span>
         </div>
         <div class="list-stack">
           ${
             urgentCards.length === 0
-              ? `<p class="kpi-sub">Deudas en S/ 0.00.</p>`
+              ? `<p class="kpi-sub">Todas tus tarjetas están en S/ 0.00.</p>`
               : urgentCards
                   .map((c) => {
                     const totalPEN = c.balance + (c.usdDebt || 0) * (state.usdRate || USD_RATE_EST);
@@ -317,15 +333,15 @@ function renderDashboard() {
                           <div class="tx-icon" style="background:var(--danger-soft);color:var(--danger)">${SVG.card}</div>
                           <div class="tx-meta">
                             <div class="tx-desc">${c.name.replace('Tarjeta ', '')} ${badge}</div>
-                            <div class="tx-sub">Vence día ${c.dueDay || '-'}</div>
+                            <div class="tx-sub">Día ${c.dueDay || '-'}</div>
                           </div>
                         </div>
                         <div class="tx-right">
                           <div style="text-align:right">
-                            <div class="tx-amount mono text-danger">${formatPEN(totalPEN)}</div>
+                            <div class="tx-amount text-danger">${formatPEN(totalPEN)}</div>
                             ${c.usdDebt ? `<div class="tx-sub mono">+$${c.usdDebt.toFixed(2)}</div>` : ''}
                           </div>
-                          <button class="btn btn-sm btn-accent" data-quick-pay="${c.id}">Pagar</button>
+                          <button class="btn btn-sm btn-ink" data-quick-pay="${c.id}">Pagar</button>
                         </div>
                       </div>
                     `;
@@ -337,37 +353,12 @@ function renderDashboard() {
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Límite iO (30%)</h3>
-          <span class="badge ${m.ioUtilPct > 30 ? 'badge-danger' : 'badge-accent'}">${m.ioUtilPct.toFixed(0)}%</span>
+          <h3 class="card-title">Proyección de Caja</h3>
+          <span class="badge badge-accent">18 Dic – 10 Ene</span>
         </div>
-        <p class="kpi-sub" style="margin-bottom:8px">
-          <strong class="mono">${formatPEN(m.ioCard ? m.ioCard.balance : 0)}</strong> / ${formatPEN(m.ioMaxAllowed)} tope
-        </p>
-        <div class="progress-track" style="margin-bottom:16px">
-          <div class="progress-fill" style="width:${Math.min(100, m.ioUtilPct)}%; background:${m.ioUtilPct > 30 ? 'var(--danger)' : 'var(--accent)'}"></div>
+        <div class="chart-wrap">
+          ${renderCashFlowChart(m)}
         </div>
-
-        <div class="card-header" style="margin-top:8px">
-          <h3 class="card-title">¿Puedo comprar?</h3>
-        </div>
-        <form id="dashAuditForm" class="form-stack">
-          <div class="form-row">
-            <input type="text" id="auditItemDash" placeholder="Producto" style="min-height:40px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:8px 12px;color:var(--text)" />
-            <input type="number" step="0.01" min="1" id="auditAmountDash" placeholder="S/ 0.00" required inputmode="decimal" style="min-height:40px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:8px 12px;color:var(--text)" />
-          </div>
-          <button type="submit" class="btn btn-primary btn-sm">Auditar</button>
-        </form>
-        <div id="dashAuditResult"></div>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">Recientes</h3>
-        <button class="btn btn-sm btn-ghost" data-goto="transactions">Todos</button>
-      </div>
-      <div class="list-stack">
-        ${recentTx.map(renderTxRow).join('')}
       </div>
     </section>
   `;
@@ -381,24 +372,18 @@ function renderTxRow(tx) {
   const icon = isIncome ? SVG.income : isPay ? SVG.card : SVG.expense;
   const colorClass = isIncome ? 'text-accent' : isPay ? 'text-primary' : 'text-danger';
   const sign = isIncome ? '+' : '-';
-  const bg = isIncome
-    ? 'var(--accent-soft)'
-    : isPay
-    ? 'var(--primary-soft)'
-    : 'var(--danger-soft)';
-  const iconColor = isIncome ? 'var(--accent)' : isPay ? 'var(--primary)' : 'var(--danger)';
 
   return `
     <div class="tx-row">
       <div class="tx-left">
-        <div class="tx-icon" style="background:${bg};color:${iconColor}">${icon}</div>
+        <div class="tx-icon" style="background:var(--surface-muted);color:var(--text)">${icon}</div>
         <div class="tx-meta">
           <div class="tx-desc">${tx.desc}</div>
-          <div class="tx-sub">${tx.date} · ${acc ? acc.name.replace('Tarjeta ', '') : ''}${target ? ` → ${target.name.replace('Tarjeta ', '')}` : ''}</div>
+          <div class="tx-sub">${tx.date} · ${acc ? acc.name.replace('Tarjeta ', '').replace(' (Sueldo + Grati)', '') : ''}${target ? ` → ${target.name.replace('Tarjeta ', '')}` : ''}</div>
         </div>
       </div>
       <div class="tx-right">
-        <span class="tx-amount mono ${colorClass}">${sign}${formatPEN(tx.amount)}</span>
+        <span class="tx-amount ${colorClass}">${sign}${formatPEN(tx.amount)}</span>
         <button class="tx-del" data-del-tx="${tx.id}" aria-label="Eliminar">${SVG.trash}</button>
       </div>
     </div>
@@ -435,15 +420,15 @@ function renderTransactions() {
     <section class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">
       <div class="kpi-card">
         <span class="kpi-label">Ingresos</span>
-        <span class="kpi-value mono text-accent" style="font-size:1.1rem">${formatPEN(totalIn)}</span>
+        <span class="kpi-value text-accent" style="font-size:1.15rem">${formatPEN(totalIn)}</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Gastos</span>
-        <span class="kpi-value mono text-danger" style="font-size:1.1rem">${formatPEN(totalOut)}</span>
+        <span class="kpi-value text-danger" style="font-size:1.15rem">${formatPEN(totalOut)}</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Pagos TC</span>
-        <span class="kpi-value mono text-primary" style="font-size:1.1rem">${formatPEN(totalPay)}</span>
+        <span class="kpi-value text-primary" style="font-size:1.15rem">${formatPEN(totalPay)}</span>
       </div>
     </section>
 
@@ -451,8 +436,8 @@ function renderTransactions() {
       <div class="card-header">
         <h3 class="card-title">Historial (${list.length})</h3>
         <div style="display:flex;gap:8px">
-          <input type="search" id="txSearch" placeholder="Buscar" style="min-height:36px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:6px 10px;color:var(--text);font-size:0.82rem;width:120px" />
-          <button class="btn btn-sm btn-primary" id="txViewAddBtn">+</button>
+          <input type="search" id="txSearch" placeholder="Buscar" style="min-height:36px;background:var(--surface-strong);border:1px solid var(--border);border-radius:999px;padding:6px 12px;color:var(--text);font-size:0.82rem;width:125px" />
+          <button class="btn btn-sm btn-ink" id="txViewAddBtn">+ Nuevo</button>
         </div>
       </div>
       <div class="filter-bar">
@@ -473,9 +458,9 @@ function renderCards() {
   const credits = state.accounts.filter((a) => a.kind === 'credit');
 
   return `
-    <div class="card-header">
-      <h3 class="card-title">Débito</h3>
-      <button class="btn btn-sm btn-primary" id="addNewCardBtn">+ Nueva</button>
+    <div class="section-header">
+      <h3 class="section-title">Cuentas de Débito</h3>
+      <button class="pill-link" id="addNewCardBtn">+ Nueva</button>
     </div>
     <section class="cards-grid">
       ${debits
@@ -487,13 +472,13 @@ function renderCards() {
                 <span class="badge badge-accent">Débito</span>
                 <h4 style="margin-top:6px;font-size:0.98rem">${d.name}</h4>
               </div>
-              <div class="mono text-accent" style="font-size:1.25rem;font-weight:700">${formatPEN(d.balance)}</div>
+              <div class="mono text-accent" style="font-size:1.55rem;font-weight:700">${formatPEN(d.balance)}</div>
             </div>
             <div class="wallet-card-actions">
               <button class="btn btn-sm btn-ghost" data-edit-card="${d.id}">Editar</button>
               ${
                 d.id === 'debit-emergency'
-                  ? `<button class="btn btn-sm btn-accent" id="quickTransferEF">+ Aportar</button>`
+                  ? `<button class="btn btn-sm btn-ink" id="quickTransferEF">+ Aportar</button>`
                   : ''
               }
             </div>
@@ -503,8 +488,8 @@ function renderCards() {
         .join('')}
     </section>
 
-    <div class="card-header" style="margin-top:8px">
-      <h3 class="card-title">Crédito</h3>
+    <div class="section-header" style="margin-top:8px">
+      <h3 class="section-title">Tarjetas de Crédito</h3>
     </div>
     <section class="cards-grid">
       ${credits
@@ -515,7 +500,7 @@ function renderCards() {
               ? '<span class="badge badge-accent">Cancelada</span>'
               : c.strategy === 'liquidate'
               ? '<span class="badge badge-danger">Cancelar</span>'
-              : '<span class="badge badge-primary">Activa</span>';
+              : '<span class="badge badge-primary">Activa &lt;30%</span>';
           const skinClass = c.id === 'cc-io' ? 'skin-io' : '';
 
           return `
@@ -523,11 +508,11 @@ function renderCards() {
               <div class="wallet-card-top">
                 <div>
                   ${badge}
-                  <h4 style="margin-top:6px;font-size:0.98rem">${c.name}</h4>
-                  <span class="kpi-sub">Línea ${formatPEN(c.limit)} · Día ${c.dueDay || '-'}</span>
+                  <h4 style="margin-top:6px;font-size:1rem">${c.name}</h4>
+                  <span class="kpi-sub">Línea ${formatPEN(c.limit)} · Pago día ${c.dueDay || '-'}</span>
                 </div>
                 <div style="text-align:right">
-                  <div class="mono text-danger" style="font-size:1.2rem;font-weight:700">${formatPEN(c.balance)}</div>
+                  <div class="mono text-danger" style="font-size:1.55rem;font-weight:700">${formatPEN(c.balance)}</div>
                   ${c.usdDebt ? `<div class="kpi-sub mono">+$${c.usdDebt.toFixed(2)} USD</div>` : ''}
                 </div>
               </div>
@@ -537,13 +522,13 @@ function renderCards() {
               <div class="wallet-card-actions">
                 ${
                   c.strategy !== 'cancelled'
-                    ? `<button class="btn btn-sm btn-accent" data-quick-pay="${c.id}">Pagar</button>`
+                    ? `<button class="btn btn-sm btn-ink" data-quick-pay="${c.id}">Pagar</button>`
                     : ''
                 }
                 <button class="btn btn-sm btn-ghost" data-edit-card="${c.id}">Editar</button>
                 ${
                   c.strategy === 'liquidate' && c.balance <= 0.01
-                    ? `<button class="btn btn-sm btn-primary" data-cancel-card="${c.id}">Cerrar tarjeta</button>`
+                    ? `<button class="btn btn-sm btn-accent" data-cancel-card="${c.id}">Cerrar tarjeta</button>`
                     : ''
                 }
               </div>
@@ -560,22 +545,31 @@ function renderCFO() {
   const estSaved = 2142 * 0.065;
 
   return `
+    <section class="hero-balance" style="padding-top:4px">
+      <span class="hero-label">Tope diario seguro</span>
+      <div class="hero-amount" data-count-to="${m.dailySafeCap}">${formatPEN(m.dailySafeCap)}</div>
+      <div class="hero-sub-pills">
+        <span class="badge badge-neutral">${m.daysToPayday} días al próximo sueldo</span>
+        <span class="badge badge-primary">iO: ${m.ioUtilPct.toFixed(0)}% uso (máx 30%)</span>
+      </div>
+    </section>
+
     <section class="grid-2">
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Auditoría de Compra</h3>
+          <h3 class="card-title">¿Puedo comprar?</h3>
           <span class="badge badge-primary">S/ 100 = 1 día</span>
         </div>
         <form id="cfoAuditForm" class="form-stack">
           <label class="field">
-            <span>Concepto</span>
-            <input type="text" id="cfoItem" placeholder="Ej. Audífonos, Salida" required />
+            <span>Producto / Salida</span>
+            <input type="text" id="cfoItem" placeholder="Ej. Zapatillas, Cena" required />
           </label>
           <label class="field">
             <span>Monto (S/)</span>
             <input type="number" step="0.01" min="1" id="cfoAmount" placeholder="0.00" required inputmode="decimal" />
           </label>
-          <button type="submit" class="btn btn-primary">Evaluar</button>
+          <button type="submit" class="btn btn-ink">Evaluar compra</button>
         </form>
         <div id="cfoAuditOutput"></div>
       </div>
@@ -596,7 +590,7 @@ function renderCFO() {
 
     <section class="card">
       <div class="card-header">
-        <h3 class="card-title">Hoja de Ruta</h3>
+        <h3 class="card-title">Plan de Liquidación</h3>
         <span class="badge badge-accent">Ahorro ~${formatPEN(estSaved)}/mes</span>
       </div>
       <div class="list-stack">
@@ -616,7 +610,7 @@ function renderCFO() {
       <details class="apple-disclosure">
         <summary>Ver protocolo bancario de cancelación</summary>
         <p class="kpi-sub" style="margin-top:8px">
-          Paga el total, espera 48h, pide "Liquidación total para cancelación", rechaza retenciones y guarda tu Constancia de No Adeudo.
+          Paga el total, espera 48h, solicita "Liquidación total para cancelación", rechaza retenciones y guarda tu Constancia de No Adeudo.
         </p>
       </details>
     </section>
@@ -634,7 +628,7 @@ function renderReports() {
   const maxVal = entries.length ? entries[0][1] : 1;
 
   const { token, gistId, lastSync } = state.syncConfig || {};
-  const themePref = state.theme || 'dark';
+  const themePref = state.theme || 'light';
 
   return `
     <section class="grid-2">
@@ -643,8 +637,8 @@ function renderReports() {
           <h3 class="card-title">Apariencia</h3>
         </div>
         <div class="segmented" id="themeSegmented">
-          <button type="button" class="seg-btn ${themePref === 'dark' ? 'active' : ''}" data-set-theme="dark">Oscuro</button>
           <button type="button" class="seg-btn ${themePref === 'light' ? 'active' : ''}" data-set-theme="light">Claro</button>
+          <button type="button" class="seg-btn ${themePref === 'dark' ? 'active' : ''}" data-set-theme="dark">Oscuro</button>
           <button type="button" class="seg-btn ${themePref === 'system' ? 'active' : ''}" data-set-theme="system">Auto</button>
         </div>
 
@@ -698,7 +692,7 @@ function renderReports() {
               <input type="number" step="0.01" min="2" id="paramUsd" value="${state.usdRate}" />
             </label>
             <div style="display:flex;align-items:flex-end">
-              <button type="submit" class="btn btn-primary btn-sm btn-full">Guardar</button>
+              <button type="submit" class="btn btn-ink btn-sm btn-full">Guardar</button>
             </div>
           </div>
         </form>
@@ -718,7 +712,7 @@ function renderReports() {
             <input type="text" id="syncGistId" value="${gistId || ''}" placeholder="Auto al subir" />
           </label>
           <div style="display:flex;flex-wrap:wrap;gap:8px">
-            <button type="button" class="btn btn-primary btn-sm" id="pushGistBtn">Subir</button>
+            <button type="button" class="btn btn-ink btn-sm" id="pushGistBtn">Subir</button>
             <button type="button" class="btn btn-accent btn-sm" id="pullGistBtn">Descargar</button>
           </div>
           ${lastSync ? `<span class="kpi-sub">Sync: ${new Date(lastSync).toLocaleTimeString('es-PE')}</span>` : ''}
@@ -738,20 +732,86 @@ function renderReports() {
   `;
 }
 
-// ---------- MODALS & ACTIONS ----------
+// ---------- TACTILE NUMPAD & SHEET MODAL ----------
+
+function setNumpadValue(valStr) {
+  numpadRaw = valStr;
+  const num = Number(numpadRaw) || 0;
+  document.getElementById('txAmount').value = num > 0 ? num.toFixed(2) : '';
+  document.getElementById('numpadDisplay').textContent =
+    numpadRaw === '' ? '0.00' : numpadRaw;
+
+  const pill = document.getElementById('txRatePill');
+  if (currentTxType === 'expense') {
+    const days = num / 100;
+    pill.textContent =
+      num > 0 ? `Equivale a ${days.toFixed(2)} días de mozo` : '1 día mozo = S/ 100.00';
+  } else if (currentTxType === 'payment') {
+    pill.textContent = `1 USD = S/ ${(state.usdRate || USD_RATE_EST).toFixed(2)} · Sin comisión`;
+  } else {
+    pill.textContent = 'Regla CFO: 35% día 22 · 65% día 7';
+  }
+}
+
+function handleNumpadKey(key) {
+  if (key === 'back') {
+    setNumpadValue(numpadRaw.slice(0, -1));
+    return;
+  }
+  if (key === '.') {
+    if (numpadRaw.includes('.')) return;
+    setNumpadValue(numpadRaw === '' ? '0.' : numpadRaw + '.');
+    return;
+  }
+  // Max 2 decimal places and reasonable length
+  if (numpadRaw.includes('.')) {
+    const [, dec] = numpadRaw.split('.');
+    if (dec && dec.length >= 2) return;
+  }
+  if (numpadRaw.length >= 8) return;
+  const next = numpadRaw === '0' ? key : numpadRaw + key;
+  setNumpadValue(next);
+}
+
+function updateAccountHint() {
+  const accId = document.getElementById('txAccount').value;
+  const acc = state.accounts.find((a) => a.id === accId);
+  const hint = document.getElementById('txAccountBalanceHint');
+  if (acc && hint) {
+    hint.textContent = `${acc.kind === 'credit' ? 'Deuda' : 'Balance'}: ${formatPEN(acc.balance)}`;
+  }
+
+  const alertBox = document.getElementById('txCfoAlert');
+  if (currentTxType === 'expense' && acc && acc.strategy === 'liquidate') {
+    alertBox.hidden = false;
+    alertBox.textContent = `${acc.name}: prohibido usar (en cancelación).`;
+  } else if (currentTxType === 'expense' && acc && acc.id === 'cc-io') {
+    alertBox.hidden = false;
+    alertBox.textContent = `iO: mantener bajo S/ 270 (30%).`;
+  } else {
+    alertBox.hidden = true;
+  }
+}
 
 function openTxModal(presetType = 'expense', presetData = {}) {
   currentTxType = presetType;
   const modal = document.getElementById('txModal');
   modal.hidden = false;
 
+  const titles = {
+    expense: 'Registrar gasto',
+    income: 'Registrar ingreso',
+    payment: 'Entre cuentas · Pago TC'
+  };
+  document.getElementById('txModalTitle').textContent = titles[currentTxType] || 'Registrar';
+
   document.querySelectorAll('#txTypeTabs .seg-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.type === currentTxType);
   });
 
   document.getElementById('txDate').value = presetData.date || todayISO();
-  document.getElementById('txAmount').value = presetData.amount || '';
   document.getElementById('txDesc').value = presetData.desc || '';
+  setNumpadValue(presetData.amount ? String(presetData.amount) : '');
   refreshTxFormFields(presetData);
 }
 
@@ -759,32 +819,25 @@ function refreshTxFormFields(presetData = {}) {
   const accountSel = document.getElementById('txAccount');
   const targetWrap = document.getElementById('txTargetWrap');
   const targetSel = document.getElementById('txTargetAccount');
-  const catWrap = document.getElementById('txCategoryWrap');
   const catSel = document.getElementById('txCategory');
   const presetsWrap = document.getElementById('txPresets');
-  const alertBox = document.getElementById('txCfoAlert');
-
-  alertBox.hidden = true;
 
   if (currentTxType === 'payment') {
     targetWrap.hidden = false;
-    catWrap.hidden = true;
-    document.getElementById('txAccountLabel').textContent = 'Desde (Débito)';
+    catSel.hidden = true;
     accountSel.innerHTML = state.accounts
       .filter((a) => a.kind === 'debit')
-      .map((a) => `<option value="${a.id}">${a.name} (${formatPEN(a.balance)})</option>`)
+      .map((a) => `<option value="${a.id}">${a.name.replace(' (Sueldo + Grati)', '')}</option>`)
       .join('');
     targetSel.innerHTML = state.accounts
       .filter((a) => a.kind === 'credit' && a.strategy !== 'cancelled')
-      .map((a) => `<option value="${a.id}">${a.name} (${formatPEN(a.balance)})</option>`)
+      .map((a) => `<option value="${a.id}">${a.name.replace('Tarjeta ', '')} (${formatPEN(a.balance)})</option>`)
       .join('');
     if (presetData.targetAccountId) targetSel.value = presetData.targetAccountId;
     presetsWrap.innerHTML = '';
   } else {
     targetWrap.hidden = true;
-    catWrap.hidden = false;
-    document.getElementById('txAccountLabel').textContent =
-      currentTxType === 'income' ? 'Cuenta destino' : 'Cuenta / Tarjeta';
+    catSel.hidden = false;
 
     const eligibleAccounts =
       currentTxType === 'income'
@@ -792,7 +845,7 @@ function refreshTxFormFields(presetData = {}) {
         : state.accounts.filter((a) => a.strategy !== 'cancelled');
 
     accountSel.innerHTML = eligibleAccounts
-      .map((a) => `<option value="${a.id}">${a.name} (${formatPEN(a.balance)})</option>`)
+      .map((a) => `<option value="${a.id}">${a.name.replace('Tarjeta ', '').replace(' (Sueldo + Grati)', '')}</option>`)
       .join('');
     if (presetData.accountId) accountSel.value = presetData.accountId;
 
@@ -803,10 +856,10 @@ function refreshTxFormFields(presetData = {}) {
 
     if (currentTxType === 'income') {
       presetsWrap.innerHTML = `
-        <button type="button" class="chip" data-preset='{"amount":630,"desc":"Sueldo 35%","cat":"Sueldo Oficina (35% - Día 22)"}'>Sueldo 35%</button>
-        <button type="button" class="chip" data-preset='{"amount":1170,"desc":"Sueldo 65%","cat":"Sueldo Oficina (65% - Día 7)"}'>Sueldo 65%</button>
-        <button type="button" class="chip" data-preset='{"amount":100,"desc":"Mozo","cat":"Mozo Fin de Semana"}'>Mozo S/100</button>
-        <button type="button" class="chip" data-preset='{"amount":20,"desc":"Propina","cat":"Propinas Mozo","acc":"debit-tips"}'>Propina S/20</button>
+        <button type="button" class="chip" data-preset='{"amount":630,"desc":"Sueldo 35%","cat":"Sueldo Oficina (35% - Día 22)"}'>Sueldo 35% (630)</button>
+        <button type="button" class="chip" data-preset='{"amount":1170,"desc":"Sueldo 65%","cat":"Sueldo Oficina (65% - Día 7)"}'>Sueldo 65% (1,170)</button>
+        <button type="button" class="chip" data-preset='{"amount":100,"desc":"Mozo","cat":"Mozo Fin de Semana"}'>Mozo (100)</button>
+        <button type="button" class="chip" data-preset='{"amount":20,"desc":"Propina","cat":"Propinas Mozo","acc":"debit-tips"}'>Propina (20)</button>
       `;
     } else {
       presetsWrap.innerHTML = `
@@ -815,6 +868,7 @@ function refreshTxFormFields(presetData = {}) {
       `;
     }
   }
+  updateAccountHint();
 }
 
 function openCardModal(cardId = null) {
@@ -845,7 +899,6 @@ function toggleCardFields() {
 
 function render() {
   applyTheme(state.theme, false);
-  updateHeaderDate();
   updateSyncStatusUI();
 
   if (currentView === 'dashboard') viewContainer.innerHTML = renderDashboard();
@@ -859,6 +912,18 @@ function render() {
 }
 
 function bindViewEvents() {
+  const qaAddExpense = document.getElementById('qaAddExpense');
+  if (qaAddExpense) qaAddExpense.onclick = () => openTxModal('expense');
+
+  const qaPayCard = document.getElementById('qaPayCard');
+  if (qaPayCard) qaPayCard.onclick = () => openTxModal('payment', { desc: 'Pago tarjeta' });
+
+  const qaAddIncome = document.getElementById('qaAddIncome');
+  if (qaAddIncome) qaAddIncome.onclick = () => openTxModal('income');
+
+  const pillAddAccount = document.getElementById('pillAddAccount');
+  if (pillAddAccount) pillAddAccount.onclick = () => openCardModal(null);
+
   document.querySelectorAll('[data-quick-pay]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = state.accounts.find((a) => a.id === btn.dataset.quickPay);
@@ -892,17 +957,6 @@ function bindViewEvents() {
     });
   });
 
-  const dashAudit = document.getElementById('dashAuditForm');
-  if (dashAudit) {
-    dashAudit.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const item = document.getElementById('auditItemDash').value;
-      const amt = Number(document.getElementById('auditAmountDash').value);
-      const res = evaluatePurchase(state, item, amt);
-      if (res) document.getElementById('dashAuditResult').innerHTML = renderAuditVerdict(res);
-    });
-  }
-
   const cfoAudit = document.getElementById('cfoAuditForm');
   if (cfoAudit) {
     cfoAudit.addEventListener('submit', (e) => {
@@ -923,7 +977,7 @@ function bindViewEvents() {
           <div class="verdict-box approved">
             <strong>Día 22 · S/ 630</strong>
             <p class="kpi-sub" style="margin-top:4px">Separar S/ 100 a Emergencia · S/ 530 a caja fija.</p>
-            <button class="btn btn-sm btn-accent" style="margin-top:8px" id="regPay22">Registrar</button>
+            <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPay22">Registrar</button>
           </div>`;
         document.getElementById('regPay22').onclick = () =>
           openTxModal('income', {
@@ -936,7 +990,7 @@ function bindViewEvents() {
           <div class="verdict-box approved">
             <strong>Día 7 · S/ 1,170</strong>
             <p class="kpi-sub" style="margin-top:4px">Pagar iO al 100% + separar S/ 150 a Emergencia.</p>
-            <button class="btn btn-sm btn-accent" style="margin-top:8px" id="regPay7">Registrar</button>
+            <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPay7">Registrar</button>
           </div>`;
         document.getElementById('regPay7').onclick = () =>
           openTxModal('income', {
@@ -949,7 +1003,7 @@ function bindViewEvents() {
           <div class="verdict-box approved">
             <strong>Mozo · S/ 200</strong>
             <p class="kpi-sub" style="margin-top:4px">Directo a Débito Principal. Propinas al colchón.</p>
-            <button class="btn btn-sm btn-accent" style="margin-top:8px" id="regPayMozo">Registrar</button>
+            <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPayMozo">Registrar</button>
           </div>`;
         document.getElementById('regPayMozo').onclick = () =>
           openTxModal('income', {
@@ -1120,7 +1174,8 @@ function renderAuditVerdict(res) {
         <strong>${res.verdict}</strong>
         <span class="mono" style="font-size:0.82rem">${res.mozoDays.toFixed(1)}d mozo</span>
       </div>
-      <p class="kpi-sub" style="margin-top:4px">Tope restante: <strong>${formatPEN(res.newDailyCap)}/día</strong></p>
+      <p class="kpi-sub" style="margin-top:4px">${res.reason}</p>
+      <p class="kpi-sub" style="margin-top:4px">Nuevo tope: <strong>${formatPEN(res.newDailyCap)}/día</strong></p>
     </div>
   `;
 }
@@ -1140,32 +1195,20 @@ document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
 });
 
-document.getElementById('desktopAddBtn').onclick = () => openTxModal('expense');
-document.getElementById('mobileAddBtn').onclick = () => openTxModal('expense');
-document.getElementById('quickIncomeBtn').onclick = () => openTxModal('income');
-document.getElementById('settingsShortcutBtn').onclick = () => switchView('reports');
+const desktopAddBtn = document.getElementById('desktopAddBtn');
+if (desktopAddBtn) desktopAddBtn.onclick = () => openTxModal('expense');
+
+const profileCfoBtn = document.getElementById('profileCfoBtn');
+if (profileCfoBtn) profileCfoBtn.onclick = () => switchView('cfo');
+
+const settingsShortcutBtn = document.getElementById('settingsShortcutBtn');
+if (settingsShortcutBtn) settingsShortcutBtn.onclick = () => switchView('reports');
 
 document.getElementById('themeToggleBtn').onclick = () => {
   const next = resolveTheme(state.theme) === 'light' ? 'dark' : 'light';
   applyTheme(next, true);
   showToast(next === 'light' ? 'Tema Claro' : 'Tema Oscuro');
   if (currentView === 'reports') render();
-};
-
-document.getElementById('quickSyncBtn').onclick = async () => {
-  if (!state.syncConfig?.token) {
-    switchView('reports');
-    showToast('Configura tu Token');
-    return;
-  }
-  try {
-    showToast('Sincronizando...');
-    state = await syncWithGist(state, 'push');
-    showToast('Sincronizado');
-    render();
-  } catch (err) {
-    alert(err.message);
-  }
 };
 
 document.querySelectorAll('[data-close-modal]').forEach((btn) => {
@@ -1180,41 +1223,68 @@ document.querySelectorAll('#txTypeTabs .seg-btn').forEach((btn) => {
     document.querySelectorAll('#txTypeTabs .seg-btn').forEach((b) => {
       b.classList.toggle('active', b === btn);
     });
+    setNumpadValue(numpadRaw);
     refreshTxFormFields();
   });
+});
+
+document.getElementById('numpad').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-key]');
+  if (!btn) return;
+  handleNumpadKey(btn.dataset.key);
+});
+
+// Desktop keyboard support for tactile numpad when txModal is open and not typing in text input
+document.addEventListener('keydown', (e) => {
+  const modal = document.getElementById('txModal');
+  if (modal.hidden) return;
+  const activeTag = document.activeElement?.tagName;
+  if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return;
+  if (/^[0-9]$/.test(e.key)) {
+    e.preventDefault();
+    handleNumpadKey(e.key);
+  } else if (e.key === '.' || e.key === ',') {
+    e.preventDefault();
+    handleNumpadKey('.');
+  } else if (e.key === 'Backspace') {
+    e.preventDefault();
+    handleNumpadKey('back');
+  } else if (e.key === 'Escape') {
+    modal.hidden = true;
+  }
 });
 
 document.getElementById('txPresets').addEventListener('click', (e) => {
   const chip = e.target.closest('[data-preset]');
   if (!chip) return;
   const p = JSON.parse(chip.dataset.preset);
-  document.getElementById('txAmount').value = p.amount;
+  setNumpadValue(String(p.amount));
   document.getElementById('txDesc').value = p.desc;
   if (p.cat) document.getElementById('txCategory').value = p.cat;
-  if (p.acc) document.getElementById('txAccount').value = p.acc;
-});
-
-document.getElementById('txAccount').addEventListener('change', () => {
-  const acc = state.accounts.find((a) => a.id === document.getElementById('txAccount').value);
-  const alertBox = document.getElementById('txCfoAlert');
-  if (currentTxType === 'expense' && acc && acc.strategy === 'liquidate') {
-    alertBox.hidden = false;
-    alertBox.textContent = `${acc.name}: prohibido usar (en cancelación).`;
-  } else if (currentTxType === 'expense' && acc && acc.id === 'cc-io') {
-    alertBox.hidden = false;
-    alertBox.textContent = `iO: mantener bajo S/ 270 (30%).`;
-  } else {
-    alertBox.hidden = true;
+  if (p.acc) {
+    document.getElementById('txAccount').value = p.acc;
+    updateAccountHint();
   }
 });
 
+document.getElementById('txAccount').addEventListener('change', updateAccountHint);
+
 document.getElementById('txForm').addEventListener('submit', (e) => {
   e.preventDefault();
+  const amount = Number(document.getElementById('txAmount').value);
+  if (!amount || amount <= 0) {
+    showToast('Ingresa un monto mayor a S/ 0.00');
+    return;
+  }
   const tx = {
     type: currentTxType,
-    amount: Number(document.getElementById('txAmount').value),
-    date: document.getElementById('txDate').value,
-    desc: document.getElementById('txDesc').value.trim(),
+    amount,
+    date: document.getElementById('txDate').value || todayISO(),
+    desc:
+      document.getElementById('txDesc').value.trim() ||
+      (currentTxType === 'payment'
+        ? 'Pago tarjeta'
+        : document.getElementById('txCategory').value || 'Movimiento'),
     accountId: document.getElementById('txAccount').value,
     targetAccountId:
       currentTxType === 'payment' ? document.getElementById('txTargetAccount').value : null,
@@ -1225,7 +1295,7 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
   };
   applyTransaction(state, tx);
   document.getElementById('txModal').hidden = true;
-  showToast('Guardado');
+  showToast('Movimiento guardado');
   render();
 });
 

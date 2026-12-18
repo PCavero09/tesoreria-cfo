@@ -3,23 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#000000" id="metaThemeColor" />
+  <meta name="theme-color" content="#f4f4f7" id="metaThemeColor" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Tesorería Pro</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>Mi Billetera — CFO Pro</title>
   <script>
     (function () {
       try {
         var raw = localStorage.getItem('cfo_tesoreria_pro_v1');
-        var pref = raw ? (JSON.parse(raw).theme || 'dark') : 'dark';
+        var pref = raw ? (JSON.parse(raw).theme || 'light') : 'light';
         var resolved = pref === 'system'
           ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
           : pref;
         document.documentElement.setAttribute('data-theme', resolved);
         var meta = document.getElementById('metaThemeColor');
-        if (meta) meta.setAttribute('content', resolved === 'light' ? '#f2f2f7' : '#000000');
+        if (meta) meta.setAttribute('content', resolved === 'light' ? '#f4f4f7' : '#090a0e');
       } catch (e) {
-        document.documentElement.setAttribute('data-theme', 'dark');
+        document.documentElement.setAttribute('data-theme', 'light');
       }
     })();
   </script>
@@ -29,37 +29,37 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Desktop Sidebar -->
+    <!-- Desktop Floating Sidebar -->
     <aside class="sidebar" aria-label="Navegación principal">
       <div class="brand">
         <div class="brand-badge" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
         </div>
         <div>
-          <h1>Tesorería</h1>
+          <h1>Mi Billetera</h1>
           <span class="brand-sub">CFO Personal</span>
         </div>
       </div>
 
       <nav class="nav-list">
         <button class="nav-item active" data-view="dashboard">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
-          <span>Resumen</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>
+          <span>Inicio</span>
+        </button>
+        <button class="nav-item" data-view="cfo">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7z"/></svg>
+          <span>Auditor CFO</span>
         </button>
         <button class="nav-item" data-view="transactions">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>
           <span>Movimientos</span>
         </button>
         <button class="nav-item" data-view="cards">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
           <span>Tarjetas</span>
         </button>
-        <button class="nav-item" data-view="cfo">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span>Auditor CFO</span>
-        </button>
         <button class="nav-item" data-view="reports">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>Ajustes</span>
         </button>
       </nav>
@@ -69,63 +69,62 @@
           <span class="dot offline"></span>
           <span>Local</span>
         </div>
-        <button class="btn btn-primary btn-full" id="desktopAddBtn">+ Registrar</button>
+        <button class="btn btn-ink btn-full" id="desktopAddBtn">+ Registrar</button>
       </div>
     </aside>
 
     <!-- Main Content -->
     <main class="main-content">
       <header class="topbar">
-        <div class="topbar-left">
-          <h2 id="viewTitle">Resumen</h2>
-          <p class="topbar-date" id="currentDateLabel"></p>
+        <button class="btn-circle mobile-only" id="profileCfoBtn" aria-label="Auditor CFO">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+        </button>
+        <div class="topbar-title-wrap">
+          <h2 id="viewTitle">Mi Billetera</h2>
         </div>
         <div class="topbar-actions">
-          <button class="btn-icon" id="themeToggleBtn" title="Cambiar tema" aria-label="Cambiar tema"></button>
-          <button class="btn-icon" id="quickSyncBtn" title="Sincronizar" aria-label="Sincronizar">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <button class="btn-circle" id="themeToggleBtn" aria-label="Cambiar tema"></button>
+          <button class="btn-circle mobile-only" id="settingsShortcutBtn" aria-label="Ajustes">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
-          <button class="btn-icon mobile-only" id="settingsShortcutBtn" title="Ajustes y Reportes" aria-label="Ajustes">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </button>
-          <button class="btn btn-sm btn-accent" id="quickIncomeBtn">+ Cobré</button>
         </div>
       </header>
 
       <div id="viewContainer" class="view-container"></div>
     </main>
 
-    <!-- Mobile Bottom Tab Bar -->
+    <!-- Floating Capsule Bottom Navigation (Matching Reference) -->
     <nav class="bottom-nav" aria-label="Navegación móvil">
-      <button class="bottom-item active" data-view="dashboard">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
-        <small>Inicio</small>
+      <button class="bottom-item active" data-view="dashboard" aria-label="Inicio">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.2 4 9.7V20a1 1 0 0 0 1 1h5v-6h4v6h5a1 1 0 0 0 1-1V9.7z"/></svg>
       </button>
-      <button class="bottom-item" data-view="transactions">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>
-        <small>Movs</small>
+      <button class="bottom-item" data-view="cfo" aria-label="Auditor CFO">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7z"/></svg>
       </button>
-      <button class="bottom-fab" id="mobileAddBtn" aria-label="Registrar movimiento">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      <button class="bottom-item" data-view="transactions" aria-label="Movimientos">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>
       </button>
-      <button class="bottom-item" data-view="cards">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
-        <small>Tarjetas</small>
-      </button>
-      <button class="bottom-item" data-view="cfo">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <small>CFO</small>
+      <button class="bottom-item" data-view="cards" aria-label="Tarjetas">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
       </button>
     </nav>
   </div>
 
-  <!-- Modal: Registrar Movimiento -->
+  <!-- Tactile Numpad Sheet Modal (Matching Right Reference Screen) -->
   <div class="modal-backdrop" id="txModal" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
-      <div class="modal-header">
-        <h3 id="txModalTitle">Nuevo movimiento</h3>
-        <button class="btn-close" data-close-modal="txModal" aria-label="Cerrar">&times;</button>
+      <div class="sheet-header">
+        <button type="button" class="btn-circle" data-close-modal="txModal" aria-label="Cerrar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+        <h3 id="txModalTitle">Registrar</h3>
+        <div style="width:40px"></div>
       </div>
+
+      <div style="text-align:center">
+        <span class="rate-pill" id="txRatePill">1 día mozo = S/ 100.00</span>
+      </div>
+
       <form id="txForm" class="form-stack">
         <div class="segmented" id="txTypeTabs">
           <button type="button" class="seg-btn active" data-type="expense">Gasto</button>
@@ -133,55 +132,62 @@
           <button type="button" class="seg-btn" data-type="payment">Pago TC</button>
         </div>
 
+        <div class="amount-box">
+          <div style="min-width:0;flex:1">
+            <div class="amount-display" id="numpadDisplay">0.00</div>
+            <div class="amount-sub" id="txAccountBalanceHint">Monto en Soles (PEN)</div>
+          </div>
+          <select id="txAccount" class="account-inline-select" aria-label="Cuenta"></select>
+        </div>
+
+        <div class="amount-box" id="txTargetWrap" hidden style="padding:10px 14px">
+          <span class="amount-sub" style="font-weight:600;color:var(--text)">Tarjeta destino</span>
+          <select id="txTargetAccount" class="account-inline-select" aria-label="Tarjeta destino"></select>
+        </div>
+
         <div class="quick-presets" id="txPresets"></div>
 
         <div class="form-row">
-          <label class="field">
-            <span>Monto (S/)</span>
-            <input type="number" step="0.01" min="0.01" id="txAmount" required placeholder="0.00" inputmode="decimal" />
-          </label>
-          <label class="field">
-            <span>Fecha</span>
-            <input type="date" id="txDate" required />
-          </label>
+          <input type="text" id="txDesc" placeholder="Concepto opcional (ej. Menú)" maxlength="60" style="min-height:40px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 12px;color:var(--text);font-size:0.86rem" />
+          <select id="txCategory" style="min-height:40px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 10px;color:var(--text);font-size:0.82rem"></select>
         </div>
-
-        <label class="field">
-          <span>Concepto</span>
-          <input type="text" id="txDesc" required placeholder="Ej. Menú, Pasaje, Pago Ripley" maxlength="80" />
-        </label>
-
-        <div class="form-row">
-          <label class="field">
-            <span id="txAccountLabel">Cuenta</span>
-            <select id="txAccount" required></select>
-          </label>
-          <label class="field" id="txTargetWrap" hidden>
-            <span>Tarjeta destino</span>
-            <select id="txTargetAccount"></select>
-          </label>
-          <label class="field" id="txCategoryWrap">
-            <span>Categoría</span>
-            <select id="txCategory"></select>
-          </label>
-        </div>
+        <input type="hidden" id="txAmount" value="0" />
+        <input type="hidden" id="txDate" />
 
         <div class="cfo-inline-alert" id="txCfoAlert" hidden></div>
 
-        <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" data-close-modal="txModal">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Guardar</button>
+        <!-- Custom Tactile Numpad -->
+        <div class="numpad" id="numpad">
+          <button type="button" class="num-key" data-key="1">1</button>
+          <button type="button" class="num-key" data-key="2">2</button>
+          <button type="button" class="num-key" data-key="3">3</button>
+          <button type="button" class="num-key" data-key="4">4</button>
+          <button type="button" class="num-key" data-key="5">5</button>
+          <button type="button" class="num-key" data-key="6">6</button>
+          <button type="button" class="num-key" data-key="7">7</button>
+          <button type="button" class="num-key" data-key="8">8</button>
+          <button type="button" class="num-key" data-key="9">9</button>
+          <button type="button" class="num-key ghost" data-key=".">.</button>
+          <button type="button" class="num-key" data-key="0">0</button>
+          <button type="button" class="num-key ghost" data-key="back" aria-label="Borrar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><path d="M18 9l-6 6M12 9l6 6"/></svg>
+          </button>
         </div>
+
+        <button type="submit" class="btn btn-ink btn-full" style="min-height:50px;margin-top:4px">Continuar</button>
       </form>
     </div>
   </div>
 
-  <!-- Modal: Cuenta o Tarjeta -->
+  <!-- Modal: Cuenta / Tarjeta -->
   <div class="modal-backdrop" id="cardModal" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="cardModalTitle">
-      <div class="modal-header">
-        <h3 id="cardModalTitle">Tarjeta o Cuenta</h3>
-        <button class="btn-close" data-close-modal="cardModal" aria-label="Cerrar">&times;</button>
+      <div class="sheet-header">
+        <button type="button" class="btn-circle" data-close-modal="cardModal" aria-label="Cerrar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+        <h3 id="cardModalTitle">Tarjeta / Cuenta</h3>
+        <div style="width:40px"></div>
       </div>
       <form id="cardForm" class="form-stack">
         <input type="hidden" id="cardId" />
@@ -226,10 +232,7 @@
             <option value="cancelled">Cancelada</option>
           </select>
         </label>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" data-close-modal="cardModal">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Guardar</button>
-        </div>
+        <button type="submit" class="btn btn-ink btn-full" style="min-height:48px;margin-top:6px">Guardar</button>
       </form>
     </div>
   </div>
