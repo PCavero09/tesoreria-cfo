@@ -999,6 +999,217 @@ details.apple-disclosure summary {
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+/* ---------- DASHBOARD-DESIGN-SKILL COMPONENTS (v5) ---------- */
+
+/* Stephen Few Bullet Graph */
+.bullet-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bullet-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.78rem;
+}
+.bullet-track {
+  position: relative;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--surface-muted);
+  overflow: visible;
+}
+.bullet-zone-safe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  border-radius: 7px 0 0 7px;
+  background: rgba(22, 163, 74, 0.13);
+}
+.bullet-fill {
+  position: relative;
+  height: 8px;
+  top: 3px;
+  left: 3px;
+  max-width: calc(100% - 6px);
+  border-radius: 5px;
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.bullet-target {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2.5px;
+  background: var(--ink);
+  border-radius: 2px;
+  z-index: 2;
+}
+.bullet-legend {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+/* 28-Day Spend Activity Heatmap */
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+.heat-cell {
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  position: relative;
+}
+.heat-cell.lvl-1 { background: rgba(37, 99, 235, 0.16); color: var(--text); }
+.heat-cell.lvl-2 { background: rgba(37, 99, 235, 0.34); color: var(--text); }
+.heat-cell.lvl-3 { background: rgba(217, 119, 6, 0.38); color: var(--text); }
+.heat-cell.lvl-4 { background: rgba(220, 38, 38, 0.45); color: #fff; }
+.heat-cell.today { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+/* Date Group Headers in Transactions */
+.date-group-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 4px 2px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Luxury Visual Wallet Cards */
+.bank-visual {
+  border-radius: 22px;
+  padding: 18px;
+  color: #ffffff;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 168px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.16);
+}
+.bank-visual.brand-debit {
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+}
+.bank-visual.brand-ef {
+  background: linear-gradient(135deg, #064e3b 0%, #059669 100%);
+}
+.bank-visual.brand-tips {
+  background: linear-gradient(135deg, #374151 0%, #111827 100%);
+}
+.bank-visual.brand-io {
+  background: linear-gradient(135deg, #1e1b4b 0%, #4338ca 55%, #2563eb 100%);
+}
+.bank-visual.brand-ripley {
+  background: linear-gradient(135deg, #3b0764 0%, #831843 100%);
+}
+.bank-visual.brand-amex {
+  background: linear-gradient(135deg, #1f2937 0%, #4b5563 100%);
+}
+.bank-visual.brand-cmr {
+  background: linear-gradient(135deg, #14532d 0%, #1e293b 100%);
+}
+.bank-visual.is-cancelled {
+  opacity: 0.48;
+  filter: grayscale(0.8);
+}
+.bank-visual-num {
+  font-size: 1.85rem;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.bank-glass-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #fff;
+}
+.bank-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  background: #ffffff;
+  color: #111113;
+  transition: transform 0.12s ease;
+}
+.bank-btn:active { transform: scale(0.95); }
+.bank-btn.ghost {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+/* Interactive Range Slider (CFO Live Simulator) */
+.sim-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  outline: none;
+  margin: 8px 0;
+}
+.sim-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 3px solid var(--surface-solid);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+
+/* Allocation Split Bar */
+.split-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  gap: 2px;
+  margin: 8px 0;
+}
+
+/* Ranked Horizontal Bars */
+.ranked-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.ranked-row:last-child { border-bottom: none; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
