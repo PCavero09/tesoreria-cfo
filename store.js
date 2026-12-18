@@ -26,7 +26,8 @@ export const CATEGORIES = {
 
 export function createInitialState() {
   return {
-    version: 2,
+    version: 3,
+    theme: 'dark',
     updatedAt: new Date().toISOString(),
     usdRate: USD_RATE_EST,
     emergencyGoal: 1000,
@@ -138,6 +139,7 @@ export function loadState() {
     if (!parsed || !Array.isArray(parsed.accounts)) return createInitialState();
     if (parsed.emergencyGoal === undefined) parsed.emergencyGoal = 1000;
     if (parsed.fixedCommitmentsRemaining === undefined) parsed.fixedCommitmentsRemaining = 300;
+    if (!parsed.theme) parsed.theme = 'dark';
     return parsed;
   } catch {
     return createInitialState();

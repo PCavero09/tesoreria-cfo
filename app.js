@@ -23,7 +23,7 @@ const VIEW_TITLES = {
   transactions: 'Movimientos & Flujo',
   cards: 'Tarjetas & Cuentas',
   cfo: 'Plan & Auditor CFO',
-  reports: 'Reportes & Sincronización'
+  reports: 'Reportes & Configuración'
 };
 
 const viewContainer = document.getElementById('viewContainer');
@@ -41,6 +41,61 @@ function todayISO() {
   const d = new Date();
   const offset = d.getTimezoneOffset() * 60000;
   return new Date(d.getTime() - offset).toISOString().slice(0, 10);
+}
+
+// ---------- THEME ENGINE (Claro / Oscuro / Sistema) ----------
+
+function resolveTheme(pref) {
+  if (pref === 'system') {
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  return pref === 'light' ? 'light' : 'dark';
+}
+
+function applyTheme(pref, persist = false) {
+  const themePref = pref || state.theme || 'dark';
+  const resolved = resolveTheme(themePref);
+  document.documentElement.setAttribute('data-theme', resolved);
+
+  const meta = document.getElementById('metaThemeColor');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f8fafc' : '#0b1120');
+
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) btn.textContent = resolved === 'light' ? '🌙' : '☀️';
+
+  if (persist) {
+    state.theme = themePref;
+    saveState(state);
+  }
+}
+
+window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+  if (state.theme === 'system') applyTheme('system', false);
+});
+
+// ---------- 60FPS COUNTER INTERPOLATION (Ola-style) ----------
+
+function animateCounters() {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const els = document.querySelectorAll('[data-count-to]');
+  els.forEach((el) => {
+    const target = Number(el.dataset.countTo) || 0;
+    if (reduced) {
+      el.textContent = formatPEN(target);
+      return;
+    }
+    const start = 0;
+    const duration = 420;
+    const t0 = performance.now();
+    function frame(now) {
+      const p = Math.min(1, (now - t0) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = formatPEN(start + (target - start) * eased);
+      if (p < 1) requestAnimationFrame(frame);
+      else el.textContent = formatPEN(target);
+    }
+    requestAnimationFrame(frame);
+  });
 }
 
 function updateHeaderDate() {
@@ -110,23 +165,64 @@ function renderCashFlowChart(m) {
     <svg viewBox="0 0 ${w} ${h}" class="svg-chart" role="img" aria-label="Proyección de Liquidez">
       <defs>
         <linearGradient id="cfGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.38"/>
+          <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.32"/>
           <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.02"/>
         </linearGradient>
       </defs>
-      <line x1="${padX}" y1="${h - padY}" x2="${w - padX}" y2="${h - padY}" stroke="rgba(148,163,184,0.2)" />
+      <line x1="${padX}" y1="${h - padY}" x2="${w - padX}" y2="${h - padY}" stroke="var(--chart-grid)" />
       <polygon points="${area}" fill="url(#cfGrad)" />
-      <polyline points="${polyline}" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linejoin="round" />
+      <polyline points="${polyline}" fill="none" stroke="var(--primary)" stroke-width="2.6" stroke-linejoin="round" class="chart-line-anim" />
       ${coords
         .map(
           (c) => `
-        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="#10b981" stroke="#0b1120" stroke-width="1.5" />
-        <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-family="JetBrains Mono, monospace">S/${Math.round(c.val)}</text>
-        <text x="${c.x.toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="#94a3b8" font-size="9.5">${c.label}</text>
+        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.2" fill="var(--accent)" stroke="var(--bg-card)" stroke-width="1.5" />
+        <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="var(--chart-label)" font-size="9.5" font-family="JetBrains Mono, monospace">S/${Math.round(c.val)}</text>
+        <text x="${c.x.toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="var(--text-muted)" font-size="9.5">${c.label}</text>
       `
         )
         .join('')}
     </svg>
+  `;
+}
+
+function renderDonutChart(entries) {
+  const total = entries.reduce((s, [, v]) => s + v, 0);
+  if (total <= 0) return '';
+  const colors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899'];
+  const r = 44;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+
+  const segments = entries.map(([cat, val], idx) => {
+    const pct = val / total;
+    const dash = pct * circ;
+    const seg = `<circle cx="60" cy="60" r="${r}" fill="transparent" stroke="${colors[idx % colors.length]}" stroke-width="16" stroke-dasharray="${dash.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="-${offset.toFixed(2)}" />`;
+    offset += dash;
+    return { seg, cat, val, pct, color: colors[idx % colors.length] };
+  });
+
+  return `
+    <div class="donut-layout">
+      <svg width="120" height="120" viewBox="0 0 120 120" style="transform:rotate(-90deg);flex-shrink:0">
+        ${segments.map((s) => s.seg).join('')}
+      </svg>
+      <div class="list-stack" style="flex:1;width:100%">
+        ${segments
+          .slice(0, 5)
+          .map(
+            (s) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem">
+            <span style="display:flex;align-items:center;gap:6px">
+              <span style="width:9px;height:9px;border-radius:3px;background:${s.color};display:inline-block"></span>
+              ${s.cat}
+            </span>
+            <strong class="mono">${(s.pct * 100).toFixed(0)}% · ${formatPEN(s.val)}</strong>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    </div>
   `;
 }
 
@@ -150,22 +246,22 @@ function renderDashboard() {
     <section class="kpi-grid">
       <div class="kpi-card">
         <span class="kpi-label">Liquidez Principal</span>
-        <span class="kpi-value mono text-accent">${formatPEN(m.mainLiquid)}</span>
+        <span class="kpi-value mono text-accent" data-count-to="${m.mainLiquid}">${formatPEN(m.mainLiquid)}</span>
         <span class="kpi-sub">Libre real: ${formatPEN(m.freeCashAfterUrgent)}</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Deuda Total Tarjetas</span>
-        <span class="kpi-value mono text-danger">${formatPEN(m.totalDebtPEN)}</span>
+        <span class="kpi-value mono text-danger" data-count-to="${m.totalDebtPEN}">${formatPEN(m.totalDebtPEN)}</span>
         <span class="kpi-sub">Urgente Dic: ${formatPEN(m.urgentDecDebt)}</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Tope Diario Seguro</span>
-        <span class="kpi-value mono text-primary">${formatPEN(m.dailySafeCap)}</span>
+        <span class="kpi-value mono text-primary" data-count-to="${m.dailySafeCap}">${formatPEN(m.dailySafeCap)}</span>
         <span class="kpi-sub">${m.daysToPayday}d al sueldo · Res. fija ${formatPEN(m.fixedReserve)}</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Fondo Emergencia</span>
-        <span class="kpi-value mono text-warn">${formatPEN(m.emergencyFund)}</span>
+        <span class="kpi-value mono text-warn" data-count-to="${m.emergencyFund}">${formatPEN(m.emergencyFund)}</span>
         <div class="progress-track" style="margin-top:4px;height:6px">
           <div class="progress-fill" style="width:${efPct}%;background:var(--warn)"></div>
         </div>
@@ -203,7 +299,7 @@ function renderDashboard() {
                     return `
                       <div class="tx-row">
                         <div class="tx-left">
-                          <div class="tx-icon" style="background:rgba(239,68,68,0.14)">💳</div>
+                          <div class="tx-icon" style="background:var(--danger-soft)">💳</div>
                           <div class="tx-meta">
                             <div class="tx-desc">${c.name} ${badge}</div>
                             <div class="tx-sub">Vence día ${c.dueDay || '-'} ${c.dueDate ? `(${c.dueDate})` : ''}</div>
@@ -269,10 +365,10 @@ function renderTxRow(tx) {
   const colorClass = isIncome ? 'text-accent' : isPay ? 'text-primary' : 'text-danger';
   const sign = isIncome ? '+' : '-';
   const bg = isIncome
-    ? 'rgba(16,185,129,0.14)'
+    ? 'var(--accent-soft)'
     : isPay
-    ? 'rgba(59,130,246,0.14)'
-    : 'rgba(239,68,68,0.14)';
+    ? 'var(--primary-soft)'
+    : 'var(--danger-soft)';
 
   return `
     <div class="tx-row">
@@ -373,7 +469,7 @@ function renderCards() {
                 <span class="badge badge-accent">DÉBITO</span>
                 <h4 style="margin-top:6px;font-size:1rem">${d.name}</h4>
               </div>
-              <div class="mono" style="font-size:1.25rem;font-weight:800;color:var(--accent)">${formatPEN(d.balance)}</div>
+              <div class="mono text-accent" style="font-size:1.25rem;font-weight:800">${formatPEN(d.balance)}</div>
             </div>
             <div class="wallet-card-actions">
               <button class="btn btn-sm btn-ghost" data-edit-card="${d.id}">Editar Saldo</button>
@@ -402,9 +498,10 @@ function renderCards() {
               : c.strategy === 'liquidate'
               ? '<span class="badge badge-danger">EN LIQUIDACIÓN</span>'
               : '<span class="badge badge-primary">ACTIVA (&lt;30%)</span>';
+          const skinClass = c.id === 'cc-io' ? 'skin-io' : '';
 
           return `
-            <div class="wallet-card ${c.strategy}">
+            <div class="wallet-card ${c.strategy} ${skinClass}">
               <div class="wallet-card-top">
                 <div>
                   ${badge}
@@ -442,7 +539,7 @@ function renderCards() {
 
 function renderCFO() {
   const m = getMetrics(state);
-  const estMonthlyInterestSaved = 2142 * 0.065; // ~6.5% mensual entre TCEA revolvente y desgravamen de Ripley+AMEX+CMR
+  const estMonthlyInterestSaved = 2142 * 0.065;
 
   return `
     <section class="grid-2">
@@ -523,6 +620,7 @@ function renderReports() {
   const maxVal = entries.length ? entries[0][1] : 1;
 
   const { token, gistId, lastSync } = state.syncConfig || {};
+  const themePref = state.theme || 'dark';
 
   return `
     <section class="grid-2">
@@ -533,8 +631,9 @@ function renderReports() {
         </div>
         ${
           entries.length === 0
-            ? `<p class="kpi-sub">Aún no registras egresos. Cuando empieces a anotar tus gastos diarios verás el desglose aquí.</p>`
-            : `<div class="list-stack">
+            ? `<p class="kpi-sub">Aún no registras egresos. Cuando anotes tus gastos diarios verás el gráfico Donut y desglose aquí.</p>`
+            : `${renderDonutChart(entries)}
+              <div class="list-stack" style="margin-top:10px">
                 ${entries
                   .map(
                     ([cat, val]) => `
@@ -552,6 +651,14 @@ function renderReports() {
                   .join('')}
               </div>`
         }
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
+        <h4 style="font-size:0.88rem;margin-bottom:8px">🎨 Apariencia (Tema Visual)</h4>
+        <div class="segmented" id="themeSegmented">
+          <button type="button" class="seg-btn ${themePref === 'dark' ? 'active' : ''}" data-set-theme="dark">🌙 Oscuro</button>
+          <button type="button" class="seg-btn ${themePref === 'light' ? 'active' : ''}" data-set-theme="light">☀️ Claro</button>
+          <button type="button" class="seg-btn ${themePref === 'system' ? 'active' : ''}" data-set-theme="system">🖥️ Sistema</button>
+        </div>
 
         <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
         <h4 style="font-size:0.88rem;margin-bottom:10px">⚙️ Parámetros de Tesorería CFO</h4>
@@ -724,6 +831,7 @@ function toggleCardFields() {
 // ---------- RENDER & EVENT WIRING ----------
 
 function render() {
+  applyTheme(state.theme, false);
   updateHeaderDate();
   updateSyncStatusUI();
 
@@ -733,6 +841,7 @@ function render() {
   else if (currentView === 'cfo') viewContainer.innerHTML = renderCFO();
   else if (currentView === 'reports') viewContainer.innerHTML = renderReports();
 
+  animateCounters();
   bindViewEvents();
 }
 
@@ -760,6 +869,14 @@ function bindViewEvents() {
 
   document.querySelectorAll('[data-goto]').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.goto));
+  });
+
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.setTheme, true);
+      showToast(`Tema cambiado a ${btn.textContent.trim()}`);
+      render();
+    });
   });
 
   const dashAudit = document.getElementById('dashAuditForm');
@@ -848,7 +965,6 @@ function bindViewEvents() {
     });
   });
 
-  // Filters & Search in Transactions
   document.querySelectorAll('[data-filter-type]').forEach((chip) => {
     chip.onclick = () => {
       txFilterType = chip.dataset.filterType;
@@ -1037,6 +1153,14 @@ document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
 document.getElementById('desktopAddBtn').onclick = () => openTxModal('expense');
 document.getElementById('mobileAddBtn').onclick = () => openTxModal('expense');
 document.getElementById('quickIncomeBtn').onclick = () => openTxModal('income');
+
+document.getElementById('themeToggleBtn').onclick = () => {
+  const currentResolved = resolveTheme(state.theme);
+  const next = currentResolved === 'light' ? 'dark' : 'light';
+  applyTheme(next, true);
+  showToast(next === 'light' ? '☀️ Tema Claro activado' : '🌙 Tema Oscuro activado');
+  if (currentView === 'reports') render();
+};
 
 document.getElementById('quickSyncBtn').onclick = async () => {
   if (!state.syncConfig?.token) {

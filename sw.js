@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cfo-tesoreria-v1';
+const CACHE_NAME = 'cfo-tesoreria-v2';
 const ASSETS = [
   './',
   './index.html',
