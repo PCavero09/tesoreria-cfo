@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>CFO Personal | Tesorería & Control</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar" aria-label="Navegación principal">
+      <div class="brand">
+        <div class="brand-badge">CFO</div>
+        <div>
+          <h1>Tesorería Pro</h1>
+          <span class="brand-sub">Banca Retail & Flujo PEN</span>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-icon">📊</span><span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-view="transactions">
+          <span class="nav-icon">💸</span><span>Movimientos</span>
+        </button>
+        <button class="nav-item" data-view="cards">
+          <span class="nav-icon">💳</span><span>Tarjetas & Cuentas</span>
+        </button>
+        <button class="nav-item" data-view="cfo">
+          <span class="nav-icon">🛡️</span><span>Plan & Auditor CFO</span>
+        </button>
+        <button class="nav-item" data-view="reports">
+          <span class="nav-icon">📈</span><span>Reportes & Sync</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sync-pill" id="sidebarSyncStatus">
+          <span class="dot offline"></span>
+          <span>Local (Sin Sync Nube)</span>
+        </div>
+        <button class="btn btn-primary btn-full" id="desktopAddBtn">+ Nuevo Movimiento</button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Top Mobile / Desktop Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="mobile-brand">
+            <span class="brand-badge sm">CFO</span>
+            <h2 id="viewTitle">Dashboard Ejecutivo</h2>
+          </div>
+          <p class="topbar-date" id="currentDateLabel"></p>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn-icon" id="quickSyncBtn" title="Sincronizar con GitHub Gist" aria-label="Sincronizar">🔄</button>
+          <button class="btn btn-sm btn-accent" id="quickIncomeBtn">+ Cobré</button>
+        </div>
+      </header>
+
+      <!-- Views Container -->
+      <div id="viewContainer" class="view-container"></div>
+    </main>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Navegación móvil">
+      <button class="bottom-item active" data-view="dashboard">
+        <span>📊</span><small>Inicio</small>
+      </button>
+      <button class="bottom-item" data-view="transactions">
+        <span>💸</span><small>Movs</small>
+      </button>
+      <button class="bottom-fab" id="mobileAddBtn" aria-label="Agregar movimiento">
+        <span>+</span>
+      </button>
+      <button class="bottom-item" data-view="cards">
+        <span>💳</span><small>Tarjetas</small>
+      </button>
+      <button class="bottom-item" data-view="cfo">
+        <span>🛡️</span><small>CFO</small>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modal: Add / Edit Transaction -->
+  <div class="modal-backdrop" id="txModal" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
+      <div class="modal-header">
+        <h3 id="txModalTitle">Registrar Movimiento</h3>
+        <button class="btn-close" data-close-modal="txModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <form id="txForm" class="form-stack">
+        <div class="segmented" id="txTypeTabs">
+          <button type="button" class="seg-btn active" data-type="expense">Egreso / Gasto</button>
+          <button type="button" class="seg-btn" data-type="income">Ingreso</button>
+          <button type="button" class="seg-btn" data-type="payment">Pago Tarjeta</button>
+        </div>
+
+        <div class="quick-presets" id="txPresets"></div>
+
+        <div class="form-row">
+          <label class="field">
+            <span>Monto (S/)</span>
+            <input type="number" step="0.01" min="0.01" id="txAmount" required placeholder="0.00" inputmode="decimal" />
+          </label>
+          <label class="field">
+            <span>Fecha</span>
+            <input type="date" id="txDate" required />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Descripción / Concepto</span>
+          <input type="text" id="txDesc" required placeholder="Ej. Almuerzo, Pasaje, Pago Ripley..." maxlength="80" />
+        </label>
+
+        <div class="form-row">
+          <label class="field">
+            <span id="txAccountLabel">Cuenta / Tarjeta origen</span>
+            <select id="txAccount" required></select>
+          </label>
+          <label class="field" id="txTargetWrap" hidden>
+            <span>Tarjeta destino a pagar</span>
+            <select id="txTargetAccount"></select>
+          </label>
+          <label class="field" id="txCategoryWrap">
+            <span>Categoría</span>
+            <select id="txCategory"></select>
+          </label>
+        </div>
+
+        <div class="cfo-inline-alert" id="txCfoAlert" hidden></div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="txModal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Movimiento</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Add / Edit Account or Card -->
+  <div class="modal-backdrop" id="cardModal" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="cardModalTitle">
+      <div class="modal-header">
+        <h3 id="cardModalTitle">Configurar Tarjeta / Cuenta</h3>
+        <button class="btn-close" data-close-modal="cardModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <form id="cardForm" class="form-stack">
+        <input type="hidden" id="cardId" />
+        <div class="form-row">
+          <label class="field">
+            <span>Nombre</span>
+            <input type="text" id="cardName" required placeholder="Ej. Débito BCP, iO, BBVA..." />
+          </label>
+          <label class="field">
+            <span>Tipo</span>
+            <select id="cardKind">
+              <option value="debit">Débito / Cuenta</option>
+              <option value="credit">Tarjeta de Crédito</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span id="cardBalanceLabel">Saldo / Deuda actual (S/)</span>
+            <input type="number" step="0.01" min="0" id="cardBalance" required inputmode="decimal" />
+          </label>
+          <label class="field" id="cardLimitWrap">
+            <span>Línea de Crédito (S/)</span>
+            <input type="number" step="0.01" min="0" id="cardLimit" value="0" inputmode="decimal" />
+          </label>
+        </div>
+        <div class="form-row" id="cardCreditExtras">
+          <label class="field">
+            <span>Día de pago (1-31)</span>
+            <input type="number" min="1" max="31" id="cardDueDay" value="12" />
+          </label>
+          <label class="field">
+            <span>Deuda adicional USD ($)</span>
+            <input type="number" step="0.01" min="0" id="cardUsdDebt" value="0" inputmode="decimal" />
+          </label>
+        </div>
+        <label class="field" id="cardStatusWrap">
+          <span>Estrategia CFO</span>
+          <select id="cardStrategy">
+            <option value="active">Activa (Uso controlado &lt;30%)</option>
+            <option value="liquidate">En Liquidación (Prohibido usar - Cancelar)</option>
+            <option value="cancelled">Cancelada (Constancia de No Adeudo)</option>
+          </select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="cardModal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Tarjeta</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

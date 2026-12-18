@@ -1,0 +1,356 @@
+const STORAGE_KEY = 'cfo_tesoreria_pro_v1';
+
+export const USD_RATE_EST = 3.85;
+
+export const CATEGORIES = {
+  expense: [
+    'Alimentación',
+    'Transporte / Pasajes',
+    'Servicios / Celular',
+    'Vivienda / Aporte Casa',
+    'Salud',
+    'Ocio / Salidas',
+    'Otros'
+  ],
+  income: [
+    'Sueldo Oficina (35% - Día 22)',
+    'Sueldo Oficina (65% - Día 7)',
+    'Mozo Fin de Semana',
+    'Propinas Mozo',
+    'Gratificación / Bono',
+    'Otros Ingresos'
+  ],
+  payment: ['Pago Tarjeta de Crédito', 'Liquidación / Cancelación']
+};
+
+export function createInitialState() {
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    usdRate: USD_RATE_EST,
+    monthlyFixedBudget: 600,
+    accounts: [
+      {
+        id: 'debit-main',
+        name: 'Débito Principal (Sueldo + Grati)',
+        kind: 'debit',
+        balance: 1812.08,
+        limit: 0,
+        dueDay: null,
+        dueDate: null,
+        usdDebt: 0,
+        strategy: 'active'
+      },
+      {
+        id: 'debit-emergency',
+        name: 'Fondo de Emergencia',
+        kind: 'debit',
+        balance: 0,
+        limit: 0,
+        dueDay: null,
+        dueDate: null,
+        usdDebt: 0,
+        strategy: 'active'
+      },
+      {
+        id: 'debit-tips',
+        name: 'Micro-colchón Propinas',
+        kind: 'debit',
+        balance: 0,
+        limit: 0,
+        dueDay: null,
+        dueDate: null,
+        usdDebt: 0,
+        strategy: 'active'
+      },
+      {
+        id: 'cc-ripley',
+        name: 'Tarjeta Ripley',
+        kind: 'credit',
+        balance: 553.45,
+        limit: 500,
+        dueDay: 20,
+        dueDate: '2026-12-20',
+        usdDebt: 0,
+        strategy: 'liquidate'
+      },
+      {
+        id: 'cc-amex',
+        name: 'Tarjeta AMEX',
+        kind: 'credit',
+        balance: 625.5,
+        limit: 700,
+        dueDay: 21,
+        dueDate: '2026-12-21',
+        usdDebt: 10.37,
+        strategy: 'liquidate'
+      },
+      {
+        id: 'cc-cmr',
+        name: 'Tarjeta CMR',
+        kind: 'credit',
+        balance: 963.68,
+        limit: 900,
+        dueDay: 10,
+        dueDate: '2027-01-10',
+        usdDebt: 0,
+        strategy: 'liquidate'
+      },
+      {
+        id: 'cc-io',
+        name: 'Tarjeta iO (Única Activa)',
+        kind: 'credit',
+        balance: 584.78,
+        limit: 900,
+        dueDay: 12,
+        dueDate: '2027-01-12',
+        usdDebt: 0,
+        strategy: 'active'
+      }
+    ],
+    transactions: [
+      {
+        id: 'tx-init-1',
+        type: 'income',
+        amount: 1812.08,
+        date: '2026-12-18',
+        desc: 'Saldo inicial (Gratificación + Débito)',
+        accountId: 'debit-main',
+        targetAccountId: null,
+        category: 'Gratificación / Bono'
+      }
+    ],
+    syncConfig: {
+      token: '',
+      gistId: '',
+      lastSync: null
+    }
+  };
+}
+
+export function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createInitialState();
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.accounts)) return createInitialState();
+    return parsed;
+  } catch {
+    return createInitialState();
+  }
+}
+
+export function saveState(state) {
+  state.updatedAt = new Date().toISOString();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+export function formatPEN(num) {
+  const val = Number(num) || 0;
+  return `S/ ${val.toLocaleString('es-PE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`;
+}
+
+export function getMetrics(state) {
+  const rate = state.usdRate || USD_RATE_EST;
+  const debits = state.accounts.filter((a) => a.kind === 'debit');
+  const credits = state.accounts.filter((a) => a.kind === 'credit');
+
+  const mainLiquid = state.accounts.find((a) => a.id === 'debit-main')?.balance || 0;
+  const emergencyFund = state.accounts.find((a) => a.id === 'debit-emergency')?.balance || 0;
+  const tipsFund = state.accounts.find((a) => a.id === 'debit-tips')?.balance || 0;
+  const totalDebit = debits.reduce((s, a) => s + a.balance, 0);
+
+  const totalDebtPEN = credits.reduce(
+    (s, c) => s + c.balance + (c.usdDebt || 0) * rate,
+    0
+  );
+
+  const urgentDecDebt = credits
+    .filter((c) => c.id === 'cc-ripley' || c.id === 'cc-amex')
+    .reduce((s, c) => s + c.balance + (c.usdDebt || 0) * rate, 0);
+
+  const ioCard = credits.find((c) => c.id === 'cc-io');
+  const ioMaxAllowed = ioCard ? ioCard.limit * 0.3 : 270;
+  const ioUtilPct = ioCard && ioCard.limit > 0 ? (ioCard.balance / ioCard.limit) * 100 : 0;
+
+  // Days until next office payday (7th or 22nd)
+  const now = new Date();
+  const day = now.getDate();
+  let daysToPayday = 1;
+  if (day < 7) daysToPayday = 7 - day;
+  else if (day < 22) daysToPayday = 22 - day;
+  else {
+    const nextMonth7 = new Date(now.getFullYear(), now.getMonth() + 1, 7);
+    daysToPayday = Math.max(1, Math.ceil((nextMonth7 - now) / 86400000));
+  }
+
+  const freeCashAfterUrgent = Math.max(0, mainLiquid - urgentDecDebt);
+  const dailySafeCap = freeCashAfterUrgent / Math.max(1, daysToPayday);
+
+  return {
+    mainLiquid,
+    emergencyFund,
+    tipsFund,
+    totalDebit,
+    totalDebtPEN,
+    urgentDecDebt,
+    freeCashAfterUrgent,
+    dailySafeCap,
+    daysToPayday,
+    ioCard,
+    ioMaxAllowed,
+    ioUtilPct,
+    netWorth: totalDebit - totalDebtPEN
+  };
+}
+
+export function applyTransaction(state, tx) {
+  const amount = Number(tx.amount);
+  const newTx = {
+    ...tx,
+    id: tx.id || `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    amount
+  };
+
+  const acc = state.accounts.find((a) => a.id === newTx.accountId);
+  if (acc) {
+    if (newTx.type === 'income') {
+      acc.balance = +(acc.balance + amount).toFixed(2);
+    } else if (newTx.type === 'expense') {
+      if (acc.kind === 'debit') {
+        acc.balance = +Math.max(0, acc.balance - amount).toFixed(2);
+      } else {
+        acc.balance = +(acc.balance + amount).toFixed(2);
+      }
+    } else if (newTx.type === 'payment') {
+      acc.balance = +Math.max(0, acc.balance - amount).toFixed(2);
+      const target = state.accounts.find((a) => a.id === newTx.targetAccountId);
+      if (target) {
+        target.balance = +Math.max(0, target.balance - amount).toFixed(2);
+      }
+    }
+  }
+
+  state.transactions.unshift(newTx);
+  saveState(state);
+  return newTx;
+}
+
+export function deleteTransaction(state, txId) {
+  const idx = state.transactions.findIndex((t) => t.id === txId);
+  if (idx === -1) return;
+  const tx = state.transactions[idx];
+  const amount = Number(tx.amount);
+  const acc = state.accounts.find((a) => a.id === tx.accountId);
+
+  if (acc) {
+    if (tx.type === 'income') {
+      acc.balance = +Math.max(0, acc.balance - amount).toFixed(2);
+    } else if (tx.type === 'expense') {
+      if (acc.kind === 'debit') acc.balance = +(acc.balance + amount).toFixed(2);
+      else acc.balance = +Math.max(0, acc.balance - amount).toFixed(2);
+    } else if (tx.type === 'payment') {
+      acc.balance = +(acc.balance + amount).toFixed(2);
+      const target = state.accounts.find((a) => a.id === tx.targetAccountId);
+      if (target) target.balance = +(target.balance + amount).toFixed(2);
+    }
+  }
+
+  state.transactions.splice(idx, 1);
+  saveState(state);
+}
+
+export function evaluatePurchase(state, itemName, amount) {
+  const m = getMetrics(state);
+  const mozoDays = amount / 100;
+  const remainingAfterUrgent = m.freeCashAfterUrgent - amount;
+  const activeLiquidationDebt = state.accounts
+    .filter((a) => a.kind === 'credit' && a.strategy === 'liquidate')
+    .reduce((s, a) => s + a.balance + (a.usdDebt || 0) * (state.usdRate || USD_RATE_EST), 0);
+
+  let verdict = 'APROBADO';
+  let cssClass = 'approved';
+  let reason = '';
+
+  if (amount <= 0 || Number.isNaN(amount)) {
+    return null;
+  }
+
+  if (remainingAfterUrgent < 150) {
+    verdict = 'RECHAZADO';
+    cssClass = 'rejected';
+    reason = `Este gasto compromete tu liquidez inmediata para cubrir Ripley/AMEX y tus gastos básicos hasta el próximo abono. Te dejaría solo ${formatPEN(Math.max(0, remainingAfterUrgent))} libres tras pagos urgentes.`;
+  } else if (activeLiquidationDebt > 0 && amount > m.dailySafeCap * 1.5) {
+    verdict = 'DIFERIR 48 HORAS';
+    cssClass = 'defer';
+    reason = `Aún tienes ${formatPEN(activeLiquidationDebt)} en tarjetas en liquidación (Ripley/AMEX/CMR). El monto supera 1.5x tu tope diario seguro (${formatPEN(m.dailySafeCap)}/día). Espera 48h y evalúa si es necesidad real.`;
+  } else {
+    verdict = 'APROBADO';
+    cssClass = 'approved';
+    reason = `No compromete tus vencimientos inmediatos ni tu meta de pago de iO. Tu caja libre post-obligaciones urgentes queda en ${formatPEN(remainingAfterUrgent)}.`;
+  }
+
+  return {
+    itemName: itemName || 'Compra consultada',
+    amount,
+    mozoDays,
+    verdict,
+    cssClass,
+    reason,
+    newDailyCap: Math.max(0, remainingAfterUrgent / Math.max(1, m.daysToPayday))
+  };
+}
+
+export async function syncWithGist(state, direction = 'push') {
+  const { token, gistId } = state.syncConfig || {};
+  if (!token) {
+    throw new Error('Falta tu GitHub Personal Access Token (con permiso gist).');
+  }
+
+  const headers = {
+    Authorization: `Bearer ${token.trim()}`,
+    Accept: 'application/vnd.github+json',
+    'Content-Type': 'application/json'
+  };
+
+  if (direction === 'pull') {
+    if (!gistId) throw new Error('Ingresa un Gist ID para descargar tus datos.');
+    const res = await fetch(`https://api.github.com/gists/${gistId.trim()}`, { headers });
+    if (!res.ok) throw new Error(`Error GitHub (${res.status}): verifica tu Token y Gist ID.`);
+    const data = await res.json();
+    const file = data.files?.['cfo-tesoreria-data.json'];
+    if (!file || !file.content) throw new Error('El Gist no contiene cfo-tesoreria-data.json.');
+    const remoteState = JSON.parse(file.content);
+    remoteState.syncConfig = { token: token.trim(), gistId: gistId.trim(), lastSync: new Date().toISOString() };
+    saveState(remoteState);
+    return remoteState;
+  }
+
+  // Push (create new private gist if gistId is empty)
+  const payloadState = { ...state, syncConfig: { ...state.syncConfig, token: '', lastSync: new Date().toISOString() } };
+  const body = JSON.stringify({
+    description: 'CFO Personal - Tesorería Pro Sync Data',
+    public: false,
+    files: {
+      'cfo-tesoreria-data.json': {
+        content: JSON.stringify(payloadState, null, 2)
+      }
+    }
+  });
+
+  const url = gistId
+    ? `https://api.github.com/gists/${gistId.trim()}`
+    : 'https://api.github.com/gists';
+  const method = gistId ? 'PATCH' : 'POST';
+
+  const res = await fetch(url, { method, headers, body });
+  if (!res.ok) throw new Error(`Error GitHub (${res.status}): no se pudo sincronizar.`);
+  const result = await res.json();
+  state.syncConfig.gistId = result.id;
+  state.syncConfig.lastSync = new Date().toISOString();
+  saveState(state);
+  return state;
+}

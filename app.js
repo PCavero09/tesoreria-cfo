@@ -1,0 +1,1010 @@
+import {
+  CATEGORIES,
+  USD_RATE_EST,
+  applyTransaction,
+  createInitialState,
+  deleteTransaction,
+  evaluatePurchase,
+  formatPEN,
+  getMetrics,
+  loadState,
+  saveState,
+  syncWithGist
+} from './store.js';
+
+let state = loadState();
+let currentView = 'dashboard';
+let currentTxType = 'expense';
+
+const VIEW_TITLES = {
+  dashboard: 'Dashboard Ejecutivo',
+  transactions: 'Movimientos & Flujo',
+  cards: 'Tarjetas & Cuentas',
+  cfo: 'Plan & Auditor CFO',
+  reports: 'Reportes & Sincronización'
+};
+
+// DOM Refs
+const viewContainer = document.getElementById('viewContainer');
+const viewTitle = document.getElementById('viewTitle');
+const currentDateLabel = document.getElementById('currentDateLabel');
+const toastEl = document.getElementById('toast');
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  setTimeout(() => toastEl.classList.remove('show'), 2800);
+}
+
+function todayISO() {
+  const d = new Date();
+  const offset = d.getTimezoneOffset() * 60000;
+  return new Date(d.getTime() - offset).toISOString().slice(0, 10);
+}
+
+function updateHeaderDate() {
+  const now = new Date();
+  currentDateLabel.textContent = now.toLocaleDateString('es-PE', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+  });
+}
+
+function updateSyncStatusUI() {
+  const el = document.getElementById('sidebarSyncStatus');
+  if (!el) return;
+  const { token, gistId, lastSync } = state.syncConfig || {};
+  if (token && gistId) {
+    const timeStr = lastSync
+      ? new Date(lastSync).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })
+      : 'Listo';
+    el.innerHTML = `<span class="dot online"></span><span>GitHub Sync (${timeStr})</span>`;
+  } else {
+    el.innerHTML = `<span class="dot offline"></span><span>Local (Configurar Sync)</span>`;
+  }
+}
+
+function switchView(view) {
+  currentView = view;
+  viewTitle.textContent = VIEW_TITLES[view] || 'Tesorería Pro';
+  document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === view);
+  });
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// ---------- VIEW RENDERERS ----------
+
+function renderDashboard() {
+  const m = getMetrics(state);
+  const urgentCards = state.accounts.filter(
+    (a) => a.kind === 'credit' && a.strategy !== 'cancelled' && a.balance > 0
+  );
+  const recentTx = state.transactions.slice(0, 6);
+
+  return `
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Liquidez Principal</span>
+        <span class="kpi-value mono text-accent">${formatPEN(m.mainLiquid)}</span>
+        <span class="kpi-sub">Libre post-urgentes: ${formatPEN(m.freeCashAfterUrgent)}</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Deuda Total Tarjetas</span>
+        <span class="kpi-value mono text-danger">${formatPEN(m.totalDebtPEN)}</span>
+        <span class="kpi-sub">Urgente Dic: ${formatPEN(m.urgentDecDebt)}</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Tope Diario Seguro</span>
+        <span class="kpi-value mono text-primary">${formatPEN(m.dailySafeCap)}</span>
+        <span class="kpi-sub">Faltan ${m.daysToPayday} días al próximo sueldo</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Fondo Emergencia</span>
+        <span class="kpi-value mono text-warn">${formatPEN(m.emergencyFund)}</span>
+        <span class="kpi-sub">Propinas colchón: ${formatPEN(m.tipsFund)}</span>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">🚨 Próximos Vencimientos & Liquidación</h3>
+          <span class="badge badge-danger">Cero Mínimos</span>
+        </div>
+        <div class="list-stack">
+          ${
+            urgentCards.length === 0
+              ? `<p class="kpi-sub">Todas tus tarjetas están en S/ 0.00. Excelente disciplina.</p>`
+              : urgentCards
+                  .map((c) => {
+                    const totalPEN = c.balance + (c.usdDebt || 0) * (state.usdRate || USD_RATE_EST);
+                    const badge =
+                      c.strategy === 'liquidate'
+                        ? `<span class="badge badge-danger">CANCELAR</span>`
+                        : `<span class="badge badge-primary">ÚNICA ACTIVA</span>`;
+                    return `
+                      <div class="tx-row">
+                        <div class="tx-left">
+                          <div class="tx-icon" style="background:rgba(239,68,68,0.14)">💳</div>
+                          <div class="tx-meta">
+                            <div class="tx-desc">${c.name} ${badge}</div>
+                            <div class="tx-sub">Vence día ${c.dueDay || '-'} ${c.dueDate ? `(${c.dueDate})` : ''}</div>
+                          </div>
+                        </div>
+                        <div class="tx-right">
+                          <div class="tx-amount mono text-danger">${formatPEN(totalPEN)}</div>
+                          ${c.usdDebt ? `<div class="tx-sub mono">incl. $${c.usdDebt.toFixed(2)} USD</div>` : ''}
+                          <button class="btn btn-sm btn-accent" style="margin-top:4px" data-quick-pay="${c.id}">Pagar</button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')
+          }
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">🛡️ Regla iO (Tope 30% = ${formatPEN(m.ioMaxAllowed)})</h3>
+          <span class="badge ${m.ioUtilPct > 30 ? 'badge-danger' : 'badge-accent'}">${m.ioUtilPct.toFixed(0)}% uso</span>
+        </div>
+        <p class="kpi-sub" style="margin-bottom:10px">
+          Saldo actual iO: <strong class="mono">${formatPEN(m.ioCard ? m.ioCard.balance : 0)}</strong> / Línea ${formatPEN(m.ioCard ? m.ioCard.limit : 900)}.
+          ${m.ioUtilPct > 30 ? 'Excede el 30% recomendado: prohibido usar hasta liquidar el 07/01.' : 'Dentro del rango saludable.'}
+        </p>
+        <div class="progress-track" style="margin-bottom:16px">
+          <div class="progress-fill" style="width:${Math.min(100, m.ioUtilPct)}%; background:${m.ioUtilPct > 30 ? 'var(--danger)' : 'var(--accent)'}"></div>
+        </div>
+
+        <div class="card-header" style="margin-top:12px">
+          <h3 class="card-title">⚡ Auditor Rápido: ¿Puedo comprar?</h3>
+        </div>
+        <form id="dashAuditForm" class="form-stack">
+          <div class="form-row">
+            <input type="text" id="auditItemDash" placeholder="Ej. Zapatillas, Cena..." style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:9px 12px;color:var(--text)" />
+            <input type="number" step="0.01" min="1" id="auditAmountDash" placeholder="Monto S/" required style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:9px 12px;color:var(--text)" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Auditar Compra (Regla Mozo S/ 100)</button>
+        </form>
+        <div id="dashAuditResult"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h3 class="card-title">Últimos Movimientos</h3>
+        <button class="btn btn-sm btn-ghost" data-goto="transactions">Ver todos</button>
+      </div>
+      <div class="list-stack">
+        ${recentTx.map(renderTxRow).join('')}
+      </div>
+    </section>
+  `;
+}
+
+function renderTxRow(tx) {
+  const acc = state.accounts.find((a) => a.id === tx.accountId);
+  const target = tx.targetAccountId ? state.accounts.find((a) => a.id === tx.targetAccountId) : null;
+  const isIncome = tx.type === 'income';
+  const isPay = tx.type === 'payment';
+  const icon = isIncome ? '💰' : isPay ? '💳' : '🛒';
+  const colorClass = isIncome ? 'text-accent' : isPay ? 'text-primary' : 'text-danger';
+  const sign = isIncome ? '+' : '-';
+  const bg = isIncome
+    ? 'rgba(16,185,129,0.14)'
+    : isPay
+    ? 'rgba(59,130,246,0.14)'
+    : 'rgba(239,68,68,0.14)';
+
+  return `
+    <div class="tx-row">
+      <div class="tx-left">
+        <div class="tx-icon" style="background:${bg}">${icon}</div>
+        <div class="tx-meta">
+          <div class="tx-desc">${tx.desc}</div>
+          <div class="tx-sub">${tx.date} · ${tx.category} · ${acc ? acc.name : ''}${target ? ` → ${target.name}` : ''}</div>
+        </div>
+      </div>
+      <div class="tx-right">
+        <span class="tx-amount mono ${colorClass}">${sign}${formatPEN(tx.amount)}</span>
+        <button class="tx-del" data-del-tx="${tx.id}" title="Eliminar y revertir saldo">✕</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderTransactions() {
+  const totalIn = state.transactions
+    .filter((t) => t.type === 'income')
+    .reduce((s, t) => s + t.amount, 0);
+  const totalOut = state.transactions
+    .filter((t) => t.type === 'expense')
+    .reduce((s, t) => s + t.amount, 0);
+  const totalPay = state.transactions
+    .filter((t) => t.type === 'payment')
+    .reduce((s, t) => s + t.amount, 0);
+
+  return `
+    <section class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">
+      <div class="kpi-card">
+        <span class="kpi-label">Total Ingresos</span>
+        <span class="kpi-value mono text-accent">${formatPEN(totalIn)}</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Total Gastos</span>
+        <span class="kpi-value mono text-danger">${formatPEN(totalOut)}</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Pagos a Tarjetas</span>
+        <span class="kpi-value mono text-primary">${formatPEN(totalPay)}</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h3 class="card-title">Historial Completo (${state.transactions.length})</h3>
+        <div style="display:flex;gap:8px">
+          <input type="search" id="txSearch" placeholder="Buscar..." style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);font-size:0.82rem" />
+          <button class="btn btn-sm btn-primary" id="txViewAddBtn">+ Agregar</button>
+        </div>
+      </div>
+      <div class="list-stack" id="txFullList">
+        ${state.transactions.map(renderTxRow).join('')}
+      </div>
+    </section>
+  `;
+}
+
+function renderCards() {
+  const debits = state.accounts.filter((a) => a.kind === 'debit');
+  const credits = state.accounts.filter((a) => a.kind === 'credit');
+
+  return `
+    <div class="card-header">
+      <h3 class="card-title">Cuentas de Débito & Fondos</h3>
+      <button class="btn btn-sm btn-primary" id="addNewCardBtn">+ Nueva Cuenta / Tarjeta</button>
+    </div>
+    <section class="cards-grid">
+      ${debits
+        .map(
+          (d) => `
+          <div class="wallet-card">
+            <div class="wallet-card-top">
+              <div>
+                <span class="badge badge-accent">DÉBITO</span>
+                <h4 style="margin-top:6px;font-size:1rem">${d.name}</h4>
+              </div>
+              <div class="mono" style="font-size:1.25rem;font-weight:800;color:var(--accent)">${formatPEN(d.balance)}</div>
+            </div>
+            <div class="wallet-card-actions">
+              <button class="btn btn-sm btn-ghost" data-edit-card="${d.id}">Editar Saldo</button>
+            </div>
+          </div>
+        `
+        )
+        .join('')}
+    </section>
+
+    <div class="card-header" style="margin-top:10px">
+      <h3 class="card-title">Tarjetas de Crédito</h3>
+    </div>
+    <section class="cards-grid">
+      ${credits
+        .map((c) => {
+          const util = c.limit > 0 ? Math.min(100, (c.balance / c.limit) * 100) : 0;
+          const badge =
+            c.strategy === 'cancelled'
+              ? '<span class="badge badge-accent">CANCELADA</span>'
+              : c.strategy === 'liquidate'
+              ? '<span class="badge badge-danger">EN LIQUIDACIÓN</span>'
+              : '<span class="badge badge-primary">ACTIVA (&lt;30%)</span>';
+
+          return `
+            <div class="wallet-card ${c.strategy}">
+              <div class="wallet-card-top">
+                <div>
+                  ${badge}
+                  <h4 style="margin-top:6px;font-size:1rem">${c.name}</h4>
+                  <span class="kpi-sub">Línea: ${formatPEN(c.limit)} · Pago día ${c.dueDay || '-'}</span>
+                </div>
+                <div style="text-align:right">
+                  <div class="mono text-danger" style="font-size:1.2rem;font-weight:800">${formatPEN(c.balance)}</div>
+                  ${c.usdDebt ? `<div class="kpi-sub mono">+ $${c.usdDebt.toFixed(2)} USD</div>` : ''}
+                </div>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width:${util}%;background:${util > 30 ? 'var(--danger)' : 'var(--primary)'}"></div>
+              </div>
+              <div class="wallet-card-actions">
+                ${
+                  c.strategy !== 'cancelled'
+                    ? `<button class="btn btn-sm btn-accent" data-quick-pay="${c.id}">Registrar Pago</button>`
+                    : ''
+                }
+                <button class="btn btn-sm btn-ghost" data-edit-card="${c.id}">Editar</button>
+                ${
+                  c.strategy === 'liquidate' && c.balance <= 0.01
+                    ? `<button class="btn btn-sm btn-primary" data-cancel-card="${c.id}">Marcar Cancelada</button>`
+                    : ''
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </section>
+  `;
+}
+
+function renderCFO() {
+  const m = getMetrics(state);
+  return `
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">🛡️ Auditoría de Compra Pre-Gasto</h3>
+          <span class="badge badge-primary">Protocolo CFO</span>
+        </div>
+        <p class="kpi-sub" style="margin-bottom:12px">
+          Calcula cuántas jornadas completas de mozo (S/ 100/día) te cuesta el gasto y si compromete tu liquidez o iO.
+        </p>
+        <form id="cfoAuditForm" class="form-stack">
+          <label class="field">
+            <span>¿Qué quieres comprar?</span>
+            <input type="text" id="cfoItem" placeholder="Ej. Audífonos, Salida, Ropa..." required />
+          </label>
+          <label class="field">
+            <span>Monto (S/)</span>
+            <input type="number" step="0.01" min="1" id="cfoAmount" placeholder="0.00" required inputmode="decimal" />
+          </label>
+          <button type="submit" class="btn btn-primary">Emitir Veredicto CFO</button>
+        </form>
+        <div id="cfoAuditOutput"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">💵 Asistente "Hoy Cobré"</h3>
+          <span class="badge badge-accent">Regla de Tesorería</span>
+        </div>
+        <p class="kpi-sub" style="margin-bottom:12px">
+          Selecciona qué cobro recibiste hoy para ver la distribución exacta recomendada y registrarlo en 1 clic:
+        </p>
+        <div class="list-stack">
+          <button class="btn btn-ghost" data-payday="22">📅 Día 22 — Sueldo 35% (S/ 630.00)</button>
+          <button class="btn btn-ghost" data-payday="7">📅 Día 7 — Sueldo 65% (S/ 1,170.00)</button>
+          <button class="btn btn-ghost" data-payday="mozo">🍽️ Domingo Mozo — Fin de semana (S/ 200.00)</button>
+        </div>
+        <div id="paydayOutput" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h3 class="card-title">📋 Hoja de Ruta de Liquidación (Dic 2026 – Ene 2027)</h3>
+        <span class="badge badge-warn">Tope diario actual: ${formatPEN(m.dailySafeCap)}</span>
+      </div>
+      <div class="list-stack">
+        <div class="tx-row">
+          <div><strong>18–20 Dic:</strong> Pagar Ripley (S/ 553.45) + AMEX (S/ 625.50 + $10.37 USD)</div>
+          <span class="badge badge-danger">Llamar y Cancelar</span>
+        </div>
+        <div class="tx-row">
+          <div><strong>22 Dic – 06 Ene:</strong> Vivir solo con saldo libre + Sueldo 22/12 (S/ 630) + Mozo (S/ 400)</div>
+          <span class="badge badge-warn">Cero Tarjetas</span>
+        </div>
+        <div class="tx-row">
+          <div><strong>07 Ene:</strong> Cobrar 65% (S/ 1,170) → Liquidar CMR (S/ 963.68) + iO (S/ 584.78)</div>
+          <span class="badge badge-accent">Cancelar CMR</span>
+        </div>
+        <div class="tx-row">
+          <div><strong>Desde 12 Ene:</strong> Solo tarjeta iO activa (tope 30% = S/ 270/mes, pago total día 7-8)</div>
+          <span class="badge badge-primary">Libertad de Deuda</span>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderReports() {
+  // Aggregate expenses by category
+  const byCat = {};
+  state.transactions
+    .filter((t) => t.type === 'expense')
+    .forEach((t) => {
+      byCat[t.category] = (byCat[t.category] || 0) + t.amount;
+    });
+  const entries = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  const maxVal = entries.length ? entries[0][1] : 1;
+
+  const { token, gistId, lastSync } = state.syncConfig || {};
+
+  return `
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">📊 Gastos por Categoría</h3>
+          <button class="btn btn-sm btn-ghost" id="exportCsvBtn">Exportar CSV</button>
+        </div>
+        ${
+          entries.length === 0
+            ? `<p class="kpi-sub">Aún no registras egresos. Cuando empieces a anotar tus gastos diarios verás el desglose aquí.</p>`
+            : `<div class="list-stack">
+                ${entries
+                  .map(
+                    ([cat, val]) => `
+                    <div>
+                      <div style="display:flex;justify-content:space-between;font-size:0.82rem;margin-bottom:4px">
+                        <span>${cat}</span>
+                        <strong class="mono">${formatPEN(val)}</strong>
+                      </div>
+                      <div class="progress-track">
+                        <div class="progress-fill" style="width:${(val / maxVal) * 100}%;background:var(--primary)"></div>
+                      </div>
+                    </div>
+                  `
+                  )
+                  .join('')}
+              </div>`
+        }
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">☁️ Sincronización Multi-Dispositivo (GitHub Gist)</h3>
+          <span class="badge ${token && gistId ? 'badge-accent' : 'badge-warn'}">${token && gistId ? 'Conectado' : 'Local'}</span>
+        </div>
+        <p class="kpi-sub" style="margin-bottom:10px">
+          Para sincronizar tu celular y tu PC en tiempo real usando tu cuenta de GitHub sin servidor de pago, pega un <strong>Personal Access Token</strong> (con permiso <code>gist</code>). Si dejas el Gist ID vacío y presionas <em>Subir</em>, se creará un Gist privado automáticamente.
+        </p>
+        <form id="syncForm" class="form-stack">
+          <label class="field">
+            <span>GitHub Token (permiso: gist)</span>
+            <input type="password" id="syncToken" value="${token || ''}" placeholder="ghp_..." />
+          </label>
+          <label class="field">
+            <span>Gist ID (copia este ID a tu celular)</span>
+            <input type="text" id="syncGistId" value="${gistId || ''}" placeholder="Se genera al subir por primera vez" />
+          </label>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-primary btn-sm" id="pushGistBtn">⬆️ Subir a Nube</button>
+            <button type="button" class="btn btn-accent btn-sm" id="pullGistBtn">⬇️ Descargar de Nube</button>
+          </div>
+          ${lastSync ? `<span class="kpi-sub">Última sincronización: ${new Date(lastSync).toLocaleString('es-PE')}</span>` : ''}
+        </form>
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:14px 0" />
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button class="btn btn-ghost btn-sm" id="exportJsonBtn">💾 Respaldo JSON</button>
+          <label class="btn btn-ghost btn-sm" style="cursor:pointer">
+            📂 Restaurar JSON
+            <input type="file" id="importJsonInput" accept=".json" hidden />
+          </label>
+          <button class="btn btn-danger btn-sm" id="resetDataBtn">Reiniciar Datos</button>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------- MODALS & ACTIONS ----------
+
+function openTxModal(presetType = 'expense', presetData = {}) {
+  currentTxType = presetType;
+  const modal = document.getElementById('txModal');
+  modal.hidden = false;
+
+  document.querySelectorAll('#txTypeTabs .seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.type === currentTxType);
+  });
+
+  document.getElementById('txDate').value = presetData.date || todayISO();
+  document.getElementById('txAmount').value = presetData.amount || '';
+  document.getElementById('txDesc').value = presetData.desc || '';
+  refreshTxFormFields(presetData);
+}
+
+function refreshTxFormFields(presetData = {}) {
+  const accountSel = document.getElementById('txAccount');
+  const targetWrap = document.getElementById('txTargetWrap');
+  const targetSel = document.getElementById('txTargetAccount');
+  const catWrap = document.getElementById('txCategoryWrap');
+  const catSel = document.getElementById('txCategory');
+  const presetsWrap = document.getElementById('txPresets');
+  const alertBox = document.getElementById('txCfoAlert');
+
+  alertBox.hidden = true;
+
+  if (currentTxType === 'payment') {
+    targetWrap.hidden = false;
+    catWrap.hidden = true;
+    document.getElementById('txAccountLabel').textContent = 'Pagar desde (Débito)';
+    accountSel.innerHTML = state.accounts
+      .filter((a) => a.kind === 'debit')
+      .map((a) => `<option value="${a.id}">${a.name} (${formatPEN(a.balance)})</option>`)
+      .join('');
+    targetSel.innerHTML = state.accounts
+      .filter((a) => a.kind === 'credit' && a.strategy !== 'cancelled')
+      .map((a) => `<option value="${a.id}">${a.name} (Deuda: ${formatPEN(a.balance)})</option>`)
+      .join('');
+    if (presetData.targetAccountId) targetSel.value = presetData.targetAccountId;
+    presetsWrap.innerHTML = '';
+  } else {
+    targetWrap.hidden = true;
+    catWrap.hidden = false;
+    document.getElementById('txAccountLabel').textContent =
+      currentTxType === 'income' ? 'Cuenta destino (Débito)' : 'Cuenta / Tarjeta usada';
+
+    const eligibleAccounts =
+      currentTxType === 'income'
+        ? state.accounts.filter((a) => a.kind === 'debit')
+        : state.accounts.filter((a) => a.strategy !== 'cancelled');
+
+    accountSel.innerHTML = eligibleAccounts
+      .map((a) => `<option value="${a.id}">${a.name} (${formatPEN(a.balance)})</option>`)
+      .join('');
+    if (presetData.accountId) accountSel.value = presetData.accountId;
+
+    catSel.innerHTML = CATEGORIES[currentTxType]
+      .map((c) => `<option value="${c}">${c}</option>`)
+      .join('');
+    if (presetData.category) catSel.value = presetData.category;
+
+    if (currentTxType === 'income') {
+      presetsWrap.innerHTML = `
+        <button type="button" class="chip" data-preset='{"amount":630,"desc":"Sueldo Oficina 35% (Día 22)","cat":"Sueldo Oficina (35% - Día 22)"}'>Sueldo 35% (S/ 630)</button>
+        <button type="button" class="chip" data-preset='{"amount":1170,"desc":"Sueldo Oficina 65% (Día 7)","cat":"Sueldo Oficina (65% - Día 7)"}'>Sueldo 65% (S/ 1,170)</button>
+        <button type="button" class="chip" data-preset='{"amount":100,"desc":"Jornada Mozo","cat":"Mozo Fin de Semana"}'>Mozo (S/ 100)</button>
+        <button type="button" class="chip" data-preset='{"amount":20,"desc":"Propinas Mozo","cat":"Propinas Mozo","acc":"debit-tips"}'>Propina (S/ 20)</button>
+      `;
+    } else {
+      presetsWrap.innerHTML = `
+        <button type="button" class="chip" data-preset='{"amount":15,"desc":"Almuerzo / Menú","cat":"Alimentación"}'>Menú (S/ 15)</button>
+        <button type="button" class="chip" data-preset='{"amount":6,"desc":"Pasajes","cat":"Transporte / Pasajes"}'>Pasaje (S/ 6)</button>
+      `;
+    }
+  }
+}
+
+function openCardModal(cardId = null) {
+  const modal = document.getElementById('cardModal');
+  modal.hidden = false;
+  const card = cardId ? state.accounts.find((a) => a.id === cardId) : null;
+
+  document.getElementById('cardId').value = card ? card.id : '';
+  document.getElementById('cardName').value = card ? card.name : '';
+  document.getElementById('cardKind').value = card ? card.kind : 'credit';
+  document.getElementById('cardBalance').value = card ? card.balance : 0;
+  document.getElementById('cardLimit').value = card ? card.limit : 0;
+  document.getElementById('cardDueDay').value = card?.dueDay || 12;
+  document.getElementById('cardUsdDebt').value = card?.usdDebt || 0;
+  document.getElementById('cardStrategy').value = card?.strategy || 'active';
+  toggleCardFields();
+}
+
+function toggleCardFields() {
+  const isCredit = document.getElementById('cardKind').value === 'credit';
+  document.getElementById('cardLimitWrap').hidden = !isCredit;
+  document.getElementById('cardCreditExtras').hidden = !isCredit;
+  document.getElementById('cardStatusWrap').hidden = !isCredit;
+  document.getElementById('cardBalanceLabel').textContent = isCredit
+    ? 'Deuda actual (S/)'
+    : 'Saldo actual (S/)';
+}
+
+// ---------- RENDER & EVENT WIRING ----------
+
+function render() {
+  updateHeaderDate();
+  updateSyncStatusUI();
+
+  if (currentView === 'dashboard') viewContainer.innerHTML = renderDashboard();
+  else if (currentView === 'transactions') viewContainer.innerHTML = renderTransactions();
+  else if (currentView === 'cards') viewContainer.innerHTML = renderCards();
+  else if (currentView === 'cfo') viewContainer.innerHTML = renderCFO();
+  else if (currentView === 'reports') viewContainer.innerHTML = renderReports();
+
+  bindViewEvents();
+}
+
+function bindViewEvents() {
+  // Quick pay buttons
+  document.querySelectorAll('[data-quick-pay]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const card = state.accounts.find((a) => a.id === btn.dataset.quickPay);
+      openTxModal('payment', {
+        targetAccountId: card.id,
+        amount: card.balance,
+        desc: `Pago total ${card.name}`
+      });
+    });
+  });
+
+  // Delete transaction
+  document.querySelectorAll('[data-del-tx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (confirm('¿Eliminar este movimiento y revertir su impacto en saldo?')) {
+        deleteTransaction(state, btn.dataset.delTx);
+        showToast('Movimiento eliminado y saldo revertido');
+        render();
+      }
+    });
+  });
+
+  // Goto buttons
+  document.querySelectorAll('[data-goto]').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.dataset.goto));
+  });
+
+  // Dashboard Audit Form
+  const dashAudit = document.getElementById('dashAuditForm');
+  if (dashAudit) {
+    dashAudit.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const item = document.getElementById('auditItemDash').value;
+      const amt = Number(document.getElementById('auditAmountDash').value);
+      const res = evaluatePurchase(state, item, amt);
+      if (!res) return;
+      document.getElementById('dashAuditResult').innerHTML = renderAuditVerdict(res);
+    });
+  }
+
+  // CFO Full Audit Form
+  const cfoAudit = document.getElementById('cfoAuditForm');
+  if (cfoAudit) {
+    cfoAudit.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const item = document.getElementById('cfoItem').value;
+      const amt = Number(document.getElementById('cfoAmount').value);
+      const res = evaluatePurchase(state, item, amt);
+      if (!res) return;
+      document.getElementById('cfoAuditOutput').innerHTML = renderAuditVerdict(res);
+    });
+  }
+
+  // Payday Helper
+  document.querySelectorAll('[data-payday]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.payday;
+      const out = document.getElementById('paydayOutput');
+      const m = getMetrics(state);
+      if (mode === '22') {
+        out.innerHTML = `
+          <div class="verdict-box approved">
+            <strong>Protocolo Cobro Día 22 (S/ 630.00):</strong>
+            <ul style="margin:8px 0 0 18px;font-size:0.84rem">
+              <li><strong>Fondo de Emergencia:</strong> Separar S/ 100.00 (15.8%).</li>
+              <li><strong>Liquidez fija (hasta el día 7):</strong> S/ 530.00 en Débito Principal.</li>
+              <li><strong>Tope diario proyectado:</strong> ~${formatPEN((m.freeCashAfterUrgent + 530) / 16)} / día.</li>
+            </ul>
+            <button class="btn btn-sm btn-accent" style="margin-top:10px" id="regPay22">Registrar S/ 630.00 ahora</button>
+          </div>
+        `;
+        document.getElementById('regPay22').onclick = () =>
+          openTxModal('income', {
+            amount: 630,
+            desc: 'Sueldo Oficina 35% (Día 22)',
+            category: 'Sueldo Oficina (35% - Día 22)'
+          });
+      } else if (mode === '7') {
+        out.innerHTML = `
+          <div class="verdict-box approved">
+            <strong>Protocolo Cobro Día 7 (S/ 1,170.00):</strong>
+            <ul style="margin:8px 0 0 18px;font-size:0.84rem">
+              <li><strong>Obligación prioritaria:</strong> Pagar el 100% facturado de iO (vence día 12) + liquidar CMR si aún está pendiente.</li>
+              <li><strong>Fondo de Emergencia:</strong> Transferir mínimo S/ 150.00.</li>
+              <li><strong>Tope diario hasta el 22:</strong> ~S/ 45.00 / día en gastos variables.</li>
+            </ul>
+            <button class="btn btn-sm btn-accent" style="margin-top:10px" id="regPay7">Registrar S/ 1,170.00 ahora</button>
+          </div>
+        `;
+        document.getElementById('regPay7').onclick = () =>
+          openTxModal('income', {
+            amount: 1170,
+            desc: 'Sueldo Oficina 65% (Día 7)',
+            category: 'Sueldo Oficina (65% - Día 7)'
+          });
+      } else {
+        out.innerHTML = `
+          <div class="verdict-box approved">
+            <strong>Protocolo Domingo Mozo (S/ 200.00 fijos):</strong>
+            <ul style="margin:8px 0 0 18px;font-size:0.84rem">
+              <li><strong>Débito Principal:</strong> S/ 200.00 directos a caja operativa / amortización de deuda.</li>
+              <li><strong>Propinas (~S/ 20/día):</strong> Mantener en micro-colchón fuera del presupuesto fijo.</li>
+            </ul>
+            <button class="btn btn-sm btn-accent" style="margin-top:10px" id="regPayMozo">Registrar S/ 200.00 Mozo</button>
+          </div>
+        `;
+        document.getElementById('regPayMozo').onclick = () =>
+          openTxModal('income', {
+            amount: 200,
+            desc: 'Mozo Fin de Semana (Sáb + Dom)',
+            category: 'Mozo Fin de Semana'
+          });
+      }
+    });
+  });
+
+  // Search in Transactions
+  const txSearch = document.getElementById('txSearch');
+  if (txSearch) {
+    txSearch.addEventListener('input', (e) => {
+      const q = e.target.value.toLowerCase();
+      const filtered = state.transactions.filter(
+        (t) =>
+          t.desc.toLowerCase().includes(q) ||
+          t.category.toLowerCase().includes(q) ||
+          t.date.includes(q)
+      );
+      document.getElementById('txFullList').innerHTML = filtered.map(renderTxRow).join('');
+      bindViewEvents();
+    });
+  }
+
+  const txViewAddBtn = document.getElementById('txViewAddBtn');
+  if (txViewAddBtn) txViewAddBtn.onclick = () => openTxModal('expense');
+
+  // Cards view buttons
+  const addNewCardBtn = document.getElementById('addNewCardBtn');
+  if (addNewCardBtn) addNewCardBtn.onclick = () => openCardModal(null);
+
+  document.querySelectorAll('[data-edit-card]').forEach((b) => {
+    b.onclick = () => openCardModal(b.dataset.editCard);
+  });
+
+  document.querySelectorAll('[data-cancel-card]').forEach((b) => {
+    b.onclick = () => {
+      const card = state.accounts.find((a) => a.id === b.dataset.cancelCard);
+      if (card && confirm(`¿Confirmas que ya tienes tu Constancia de No Adeudo de ${card.name}?`)) {
+        card.strategy = 'cancelled';
+        card.balance = 0;
+        card.usdDebt = 0;
+        saveState(state);
+        showToast(`${card.name} marcada como CANCELADA`);
+        render();
+      }
+    };
+  });
+
+  // Reports & Sync
+  const pushBtn = document.getElementById('pushGistBtn');
+  if (pushBtn) {
+    pushBtn.onclick = async () => {
+      try {
+        state.syncConfig.token = document.getElementById('syncToken').value.trim();
+        state.syncConfig.gistId = document.getElementById('syncGistId').value.trim();
+        saveState(state);
+        showToast('Subiendo datos a GitHub Gist...');
+        state = await syncWithGist(state, 'push');
+        showToast('¡Sincronizado en la nube!');
+        render();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  }
+
+  const pullBtn = document.getElementById('pullGistBtn');
+  if (pullBtn) {
+    pullBtn.onclick = async () => {
+      try {
+        state.syncConfig.token = document.getElementById('syncToken').value.trim();
+        state.syncConfig.gistId = document.getElementById('syncGistId').value.trim();
+        showToast('Descargando de GitHub Gist...');
+        state = await syncWithGist(state, 'pull');
+        showToast('¡Datos actualizados desde la nube!');
+        render();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  }
+
+  const exportCsvBtn = document.getElementById('exportCsvBtn');
+  if (exportCsvBtn) {
+    exportCsvBtn.onclick = () => {
+      const rows = [['Fecha', 'Tipo', 'Monto', 'Descripcion', 'Categoria', 'Cuenta']];
+      state.transactions.forEach((t) => {
+        const acc = state.accounts.find((a) => a.id === t.accountId)?.name || '';
+        rows.push([t.date, t.type, t.amount, `"${t.desc}"`, `"${t.category}"`, `"${acc}"`]);
+      });
+      const csv = rows.map((r) => r.join(',')).join('\n');
+      downloadFile(`cfo-movimientos-${todayISO()}.csv`, csv, 'text/csv');
+    };
+  }
+
+  const exportJsonBtn = document.getElementById('exportJsonBtn');
+  if (exportJsonBtn) {
+    exportJsonBtn.onclick = () => {
+      downloadFile(
+        `cfo-respaldo-${todayISO()}.json`,
+        JSON.stringify(state, null, 2),
+        'application/json'
+      );
+    };
+  }
+
+  const importJsonInput = document.getElementById('importJsonInput');
+  if (importJsonInput) {
+    importJsonInput.onchange = (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          if (!parsed.accounts || !parsed.transactions) throw new Error('Archivo inválido');
+          state = parsed;
+          saveState(state);
+          showToast('Respaldo restaurado correctamente');
+          render();
+        } catch (err) {
+          alert('Error al importar JSON: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+    };
+  }
+
+  const resetDataBtn = document.getElementById('resetDataBtn');
+  if (resetDataBtn) {
+    resetDataBtn.onclick = () => {
+      if (confirm('¿Reiniciar todos los saldos y movimientos a la base inicial del 18/12/2026?')) {
+        state = createInitialState();
+        saveState(state);
+        showToast('Datos reiniciados');
+        render();
+      }
+    };
+  }
+}
+
+function renderAuditVerdict(res) {
+  return `
+    <div class="verdict-box ${res.cssClass}">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>VEREDICTO: ${res.verdict}</strong>
+        <span class="mono" style="font-size:0.84rem">${res.mozoDays.toFixed(2)} días de mozo</span>
+      </div>
+      <p style="font-size:0.84rem;margin-top:6px">${res.reason}</p>
+      <p class="kpi-sub" style="margin-top:4px">Nuevo tope diario si compras: <strong>${formatPEN(res.newDailyCap)}/día</strong></p>
+    </div>
+  `;
+}
+
+function downloadFile(filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---------- GLOBAL EVENT LISTENERS ----------
+
+document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+
+document.getElementById('desktopAddBtn').onclick = () => openTxModal('expense');
+document.getElementById('mobileAddBtn').onclick = () => openTxModal('expense');
+document.getElementById('quickIncomeBtn').onclick = () => openTxModal('income');
+
+document.getElementById('quickSyncBtn').onclick = async () => {
+  if (!state.syncConfig?.token) {
+    switchView('reports');
+    showToast('Configura tu GitHub Token en Reportes & Sync');
+    return;
+  }
+  try {
+    showToast('Sincronizando con GitHub...');
+    state = await syncWithGist(state, 'push');
+    showToast('Sincronizado con éxito');
+    render();
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.getElementById(btn.dataset.closeModal).hidden = true;
+  });
+});
+
+document.querySelectorAll('#txTypeTabs .seg-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    currentTxType = btn.dataset.type;
+    document.querySelectorAll('#txTypeTabs .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    refreshTxFormFields();
+  });
+});
+
+document.getElementById('txPresets').addEventListener('click', (e) => {
+  const chip = e.target.closest('[data-preset]');
+  if (!chip) return;
+  const p = JSON.parse(chip.dataset.preset);
+  document.getElementById('txAmount').value = p.amount;
+  document.getElementById('txDesc').value = p.desc;
+  if (p.cat) document.getElementById('txCategory').value = p.cat;
+  if (p.acc) document.getElementById('txAccount').value = p.acc;
+});
+
+document.getElementById('txAccount').addEventListener('change', () => {
+  const acc = state.accounts.find((a) => a.id === document.getElementById('txAccount').value);
+  const alertBox = document.getElementById('txCfoAlert');
+  if (currentTxType === 'expense' && acc && acc.strategy === 'liquidate') {
+    alertBox.hidden = false;
+    alertBox.textContent = `🚨 ALERTA CFO: ${acc.name} está en proceso de LIQUIDACIÓN y CANCELACIÓN. Prohibido generar nuevos consumos aquí.`;
+  } else if (currentTxType === 'expense' && acc && acc.id === 'cc-io') {
+    alertBox.hidden = false;
+    alertBox.textContent = `⚠️ Regla iO: Tope máximo mensual 30% (S/ 270). Evita crédito revolvente.`;
+  } else {
+    alertBox.hidden = true;
+  }
+});
+
+document.getElementById('txForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const tx = {
+    type: currentTxType,
+    amount: Number(document.getElementById('txAmount').value),
+    date: document.getElementById('txDate').value,
+    desc: document.getElementById('txDesc').value.trim(),
+    accountId: document.getElementById('txAccount').value,
+    targetAccountId:
+      currentTxType === 'payment' ? document.getElementById('txTargetAccount').value : null,
+    category:
+      currentTxType === 'payment'
+        ? 'Pago Tarjeta de Crédito'
+        : document.getElementById('txCategory').value
+  };
+  applyTransaction(state, tx);
+  document.getElementById('txModal').hidden = true;
+  showToast('Movimiento registrado');
+  render();
+});
+
+document.getElementById('cardKind').addEventListener('change', toggleCardFields);
+
+document.getElementById('cardForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const id = document.getElementById('cardId').value;
+  const isCredit = document.getElementById('cardKind').value === 'credit';
+  const data = {
+    id: id || `${isCredit ? 'cc' : 'debit'}-${Date.now()}`,
+    name: document.getElementById('cardName').value.trim(),
+    kind: document.getElementById('cardKind').value,
+    balance: Number(document.getElementById('cardBalance').value),
+    limit: isCredit ? Number(document.getElementById('cardLimit').value) : 0,
+    dueDay: isCredit ? Number(document.getElementById('cardDueDay').value) : null,
+    dueDate: null,
+    usdDebt: isCredit ? Number(document.getElementById('cardUsdDebt').value) : 0,
+    strategy: isCredit ? document.getElementById('cardStrategy').value : 'active'
+  };
+
+  const idx = state.accounts.findIndex((a) => a.id === data.id);
+  if (idx >= 0) state.accounts[idx] = { ...state.accounts[idx], ...data };
+  else state.accounts.push(data);
+
+  saveState(state);
+  document.getElementById('cardModal').hidden = true;
+  showToast('Cuenta / Tarjeta guardada');
+  render();
+});
+
+// Register Service Worker for PWA
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+// Initial Render
+render();
