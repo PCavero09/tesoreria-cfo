@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b1120" id="metaThemeColor" />
+  <meta name="theme-color" content="#000000" id="metaThemeColor" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>CFO Personal | Tesorería & Control</title>
+  <title>Tesorería Pro</title>
   <script>
     (function () {
       try {
@@ -17,7 +17,7 @@
           : pref;
         document.documentElement.setAttribute('data-theme', resolved);
         var meta = document.getElementById('metaThemeColor');
-        if (meta) meta.setAttribute('content', resolved === 'light' ? '#f8fafc' : '#0b1120');
+        if (meta) meta.setAttribute('content', resolved === 'light' ? '#f2f2f7' : '#000000');
       } catch (e) {
         document.documentElement.setAttribute('data-theme', 'dark');
       }
@@ -25,9 +25,6 @@
   </script>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -35,94 +32,105 @@
     <!-- Desktop Sidebar -->
     <aside class="sidebar" aria-label="Navegación principal">
       <div class="brand">
-        <div class="brand-badge">CFO</div>
+        <div class="brand-badge" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+        </div>
         <div>
-          <h1>Tesorería Pro</h1>
-          <span class="brand-sub">Banca Retail & Flujo PEN</span>
+          <h1>Tesorería</h1>
+          <span class="brand-sub">CFO Personal</span>
         </div>
       </div>
 
       <nav class="nav-list">
         <button class="nav-item active" data-view="dashboard">
-          <span class="nav-icon">📊</span><span>Dashboard</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+          <span>Resumen</span>
         </button>
         <button class="nav-item" data-view="transactions">
-          <span class="nav-icon">💸</span><span>Movimientos</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>
+          <span>Movimientos</span>
         </button>
         <button class="nav-item" data-view="cards">
-          <span class="nav-icon">💳</span><span>Tarjetas & Cuentas</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
+          <span>Tarjetas</span>
         </button>
         <button class="nav-item" data-view="cfo">
-          <span class="nav-icon">🛡️</span><span>Plan & Auditor CFO</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>Auditor CFO</span>
         </button>
         <button class="nav-item" data-view="reports">
-          <span class="nav-icon">📈</span><span>Reportes & Sync</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Ajustes</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
         <div class="sync-pill" id="sidebarSyncStatus">
           <span class="dot offline"></span>
-          <span>Local (Sin Sync Nube)</span>
+          <span>Local</span>
         </div>
-        <button class="btn btn-primary btn-full" id="desktopAddBtn">+ Nuevo Movimiento</button>
+        <button class="btn btn-primary btn-full" id="desktopAddBtn">+ Registrar</button>
       </div>
     </aside>
 
     <!-- Main Content -->
     <main class="main-content">
-      <!-- Top Mobile / Desktop Header -->
       <header class="topbar">
         <div class="topbar-left">
-          <div class="mobile-brand">
-            <span class="brand-badge sm">CFO</span>
-            <h2 id="viewTitle">Dashboard Ejecutivo</h2>
-          </div>
+          <h2 id="viewTitle">Resumen</h2>
           <p class="topbar-date" id="currentDateLabel"></p>
         </div>
         <div class="topbar-actions">
-          <button class="btn-icon" id="themeToggleBtn" title="Cambiar tema Claro / Oscuro" aria-label="Cambiar tema">🌙</button>
-          <button class="btn-icon" id="quickSyncBtn" title="Sincronizar con GitHub Gist" aria-label="Sincronizar">🔄</button>
+          <button class="btn-icon" id="themeToggleBtn" title="Cambiar tema" aria-label="Cambiar tema"></button>
+          <button class="btn-icon" id="quickSyncBtn" title="Sincronizar" aria-label="Sincronizar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button class="btn-icon mobile-only" id="settingsShortcutBtn" title="Ajustes y Reportes" aria-label="Ajustes">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
           <button class="btn btn-sm btn-accent" id="quickIncomeBtn">+ Cobré</button>
         </div>
       </header>
 
-      <!-- Views Container -->
       <div id="viewContainer" class="view-container"></div>
     </main>
 
-    <!-- Mobile Bottom Navigation -->
+    <!-- Mobile Bottom Tab Bar -->
     <nav class="bottom-nav" aria-label="Navegación móvil">
       <button class="bottom-item active" data-view="dashboard">
-        <span>📊</span><small>Inicio</small>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+        <small>Inicio</small>
       </button>
       <button class="bottom-item" data-view="transactions">
-        <span>💸</span><small>Movs</small>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>
+        <small>Movs</small>
       </button>
-      <button class="bottom-fab" id="mobileAddBtn" aria-label="Agregar movimiento">
-        <span>+</span>
+      <button class="bottom-fab" id="mobileAddBtn" aria-label="Registrar movimiento">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
       </button>
       <button class="bottom-item" data-view="cards">
-        <span>💳</span><small>Tarjetas</small>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
+        <small>Tarjetas</small>
       </button>
       <button class="bottom-item" data-view="cfo">
-        <span>🛡️</span><small>CFO</small>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <small>CFO</small>
       </button>
     </nav>
   </div>
 
-  <!-- Modal: Add / Edit Transaction -->
+  <!-- Modal: Registrar Movimiento -->
   <div class="modal-backdrop" id="txModal" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
       <div class="modal-header">
-        <h3 id="txModalTitle">Registrar Movimiento</h3>
+        <h3 id="txModalTitle">Nuevo movimiento</h3>
         <button class="btn-close" data-close-modal="txModal" aria-label="Cerrar">&times;</button>
       </div>
       <form id="txForm" class="form-stack">
         <div class="segmented" id="txTypeTabs">
-          <button type="button" class="seg-btn active" data-type="expense">Egreso / Gasto</button>
+          <button type="button" class="seg-btn active" data-type="expense">Gasto</button>
           <button type="button" class="seg-btn" data-type="income">Ingreso</button>
-          <button type="button" class="seg-btn" data-type="payment">Pago Tarjeta</button>
+          <button type="button" class="seg-btn" data-type="payment">Pago TC</button>
         </div>
 
         <div class="quick-presets" id="txPresets"></div>
@@ -139,17 +147,17 @@
         </div>
 
         <label class="field">
-          <span>Descripción / Concepto</span>
-          <input type="text" id="txDesc" required placeholder="Ej. Almuerzo, Pasaje, Pago Ripley..." maxlength="80" />
+          <span>Concepto</span>
+          <input type="text" id="txDesc" required placeholder="Ej. Menú, Pasaje, Pago Ripley" maxlength="80" />
         </label>
 
         <div class="form-row">
           <label class="field">
-            <span id="txAccountLabel">Cuenta / Tarjeta origen</span>
+            <span id="txAccountLabel">Cuenta</span>
             <select id="txAccount" required></select>
           </label>
           <label class="field" id="txTargetWrap" hidden>
-            <span>Tarjeta destino a pagar</span>
+            <span>Tarjeta destino</span>
             <select id="txTargetAccount"></select>
           </label>
           <label class="field" id="txCategoryWrap">
@@ -162,17 +170,17 @@
 
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-close-modal="txModal">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Guardar Movimiento</button>
+          <button type="submit" class="btn btn-primary">Guardar</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Modal: Add / Edit Account or Card -->
+  <!-- Modal: Cuenta o Tarjeta -->
   <div class="modal-backdrop" id="cardModal" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="cardModalTitle">
       <div class="modal-header">
-        <h3 id="cardModalTitle">Configurar Tarjeta / Cuenta</h3>
+        <h3 id="cardModalTitle">Tarjeta o Cuenta</h3>
         <button class="btn-close" data-close-modal="cardModal" aria-label="Cerrar">&times;</button>
       </div>
       <form id="cardForm" class="form-stack">
@@ -180,55 +188,53 @@
         <div class="form-row">
           <label class="field">
             <span>Nombre</span>
-            <input type="text" id="cardName" required placeholder="Ej. Débito BCP, iO, BBVA..." />
+            <input type="text" id="cardName" required placeholder="Ej. Débito, iO" />
           </label>
           <label class="field">
             <span>Tipo</span>
             <select id="cardKind">
-              <option value="debit">Débito / Cuenta</option>
-              <option value="credit">Tarjeta de Crédito</option>
+              <option value="debit">Débito</option>
+              <option value="credit">Crédito</option>
             </select>
           </label>
         </div>
         <div class="form-row">
           <label class="field">
-            <span id="cardBalanceLabel">Saldo / Deuda actual (S/)</span>
+            <span id="cardBalanceLabel">Saldo (S/)</span>
             <input type="number" step="0.01" min="0" id="cardBalance" required inputmode="decimal" />
           </label>
           <label class="field" id="cardLimitWrap">
-            <span>Línea de Crédito (S/)</span>
+            <span>Línea (S/)</span>
             <input type="number" step="0.01" min="0" id="cardLimit" value="0" inputmode="decimal" />
           </label>
         </div>
         <div class="form-row" id="cardCreditExtras">
           <label class="field">
-            <span>Día de pago (1-31)</span>
+            <span>Día de pago</span>
             <input type="number" min="1" max="31" id="cardDueDay" value="12" />
           </label>
           <label class="field">
-            <span>Deuda adicional USD ($)</span>
+            <span>Deuda USD ($)</span>
             <input type="number" step="0.01" min="0" id="cardUsdDebt" value="0" inputmode="decimal" />
           </label>
         </div>
         <label class="field" id="cardStatusWrap">
-          <span>Estrategia CFO</span>
+          <span>Estado</span>
           <select id="cardStrategy">
-            <option value="active">Activa (Uso controlado &lt;30%)</option>
-            <option value="liquidate">En Liquidación (Prohibido usar - Cancelar)</option>
-            <option value="cancelled">Cancelada (Constancia de No Adeudo)</option>
+            <option value="active">Activa (&lt;30%)</option>
+            <option value="liquidate">Por cancelar</option>
+            <option value="cancelled">Cancelada</option>
           </select>
         </label>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-close-modal="cardModal">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Guardar Tarjeta</button>
+          <button type="submit" class="btn btn-primary">Guardar</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Toast Notification -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-
   <script type="module" src="./app.js"></script>
 </body>
 </html>
