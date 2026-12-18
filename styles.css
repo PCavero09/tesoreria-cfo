@@ -91,6 +91,232 @@ body {
   display: flex;
   min-height: 100vh;
 }
+.app-shell[hidden],
+.auth-gate[hidden] {
+  display: none !important;
+}
+
+/* ---------- PLASMA 60FPS AUTH GATE & 3D PUFFY ORBS ---------- */
+.auth-gate {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 20px 16px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--surface-strong);
+  backdrop-filter: saturate(180%) blur(28px);
+  -webkit-backdrop-filter: saturate(180%) blur(28px);
+  border: 1px solid var(--border);
+  border-radius: 30px;
+  padding: 28px 22px 24px;
+  box-shadow: var(--shadow);
+  text-align: center;
+  animation: fadeUp 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.plasma-orbit-stage {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  margin: 0 auto 14px;
+  display: grid;
+  place-items: center;
+}
+
+.plasma-orbit-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px dashed var(--border);
+  animation: orbitSpin 22s linear infinite;
+}
+
+@keyframes orbitSpin {
+  to { transform: rotate(360deg); }
+}
+
+.puffy-orb {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #fff;
+  box-shadow:
+    inset 0 3px 5px rgba(255, 255, 255, 0.65),
+    inset 0 -4px 7px rgba(0, 0, 0, 0.32),
+    0 6px 14px rgba(0, 0, 0, 0.22);
+}
+
+.plasma-orbit-ring .puffy-orb {
+  position: absolute;
+  animation: orbitCounterSpin 22s linear infinite;
+}
+@keyframes orbitCounterSpin {
+  to { transform: rotate(-360deg); }
+}
+
+.orb-pen { top: -14px; left: 49px; background: radial-gradient(circle at 32% 28%, #4ade80, #15803d); }
+.orb-usd { bottom: -14px; left: 49px; background: radial-gradient(circle at 32% 28%, #60a5fa, #1d4ed8); }
+.orb-eur { top: 49px; left: -14px; background: radial-gradient(circle at 32% 28%, #c084fc, #6d28d9); }
+.orb-usdt { top: 49px; right: -14px; background: radial-gradient(circle at 32% 28%, #2dd4bf, #0f766e); }
+
+.plasma-core-logo {
+  width: 58px;
+  height: 58px;
+  border-radius: 20px;
+  background: var(--ink);
+  color: var(--ink-inv);
+  display: grid;
+  place-items: center;
+  box-shadow:
+    inset 0 2px 4px rgba(255, 255, 255, 0.3),
+    0 10px 24px rgba(0, 0, 0, 0.25);
+  z-index: 2;
+}
+
+.auth-title {
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.auth-sub {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin: 4px 0 14px;
+}
+
+.auth-user-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.plasma-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 16px;
+  padding: 0 14px;
+  min-height: 48px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.plasma-input-wrap:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 4px var(--primary-soft);
+  transform: translateY(-1px);
+}
+.plasma-input-wrap input {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.96rem;
+  font-weight: 600;
+  width: 100%;
+  outline: none;
+  min-height: 46px;
+}
+.plasma-prefix {
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.auth-hint-pill {
+  font-size: 0.74rem;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+/* Famous 60fps.design Plasma Button Color Error Animation */
+.plasma-auth-btn {
+  min-height: 50px;
+  transition: background-color 0.22s ease, color 0.22s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.plasma-auth-btn.plasma-error {
+  background: #ff453a !important;
+  color: #ffffff !important;
+  animation: plasmaShake 0.46s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes plasmaShake {
+  10%, 90% { transform: translate3d(-2px, 0, 0); }
+  20%, 80% { transform: translate3d(4px, 0, 0); }
+  30%, 50%, 70% { transform: translate3d(-7px, 0, 0); }
+  40%, 60% { transform: translate3d(7px, 0, 0); }
+}
+
+/* Topbar @user pill */
+.user-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 4px 12px 4px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  backdrop-filter: blur(18px);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--shadow-soft);
+  transition: transform 0.12s ease;
+}
+.user-chip-btn:active { transform: scale(0.95); }
+
+.user-avatar-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #60a5fa, #2563eb);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.55);
+}
+
+/* Upgrade Account Pill Dots to Plasma Puffy 3D Glossy Orbs */
+.acc-pill-dot {
+  box-shadow:
+    inset 0 2.5px 4px rgba(255, 255, 255, 0.65),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.3),
+    0 4px 10px rgba(0, 0, 0, 0.14);
+}
+
+/* Metallic Specular Sheen & Frozen State on Bank Cards */
+.bank-visual::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, rgba(255,255,255,0) 25%, rgba(255,255,255,0.09) 48%, rgba(255,255,255,0) 70%);
+  pointer-events: none;
+}
+.bank-visual.is-frozen {
+  filter: saturate(0.25) brightness(0.88);
+}
+
+/* Privacy Blur Morph */
+.balance-masked {
+  filter: blur(10px);
+  user-select: none;
+  transition: filter 0.22s ease;
+}
 
 /* Desktop Floating Sidebar */
 .sidebar {
@@ -160,7 +386,7 @@ body {
   font-size: 0.9rem;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
   text-align: left;
 }
 
@@ -710,7 +936,7 @@ body {
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s ease, transform 0.15s ease;
 }
 
 .bottom-item.active {
@@ -899,7 +1125,7 @@ body {
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 .seg-btn.active {
   background: var(--surface-solid);
@@ -994,7 +1220,7 @@ details.apple-disclosure summary {
   box-shadow: var(--shadow);
   opacity: 0;
   pointer-events: none;
-  transition: all 0.2s ease;
+  transition: opacity 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 60;
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }

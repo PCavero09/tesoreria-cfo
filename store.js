@@ -1,4 +1,8 @@
-const STORAGE_KEY = 'cfo_tesoreria_pro_v1';
+const LEGACY_STORAGE_KEY = 'cfo_tesoreria_pro_v1';
+
+function vaultKey(username = 'pcavero') {
+  return `cfo_vault_${username}`;
+}
 
 export const USD_RATE_EST = 3.85;
 
@@ -131,24 +135,103 @@ export function createInitialState() {
   };
 }
 
-export function loadState() {
+export function createBlankUserState(displayName = 'Usuario', initialBalance = 0) {
+  const bal = Number(initialBalance) || 0;
+  return {
+    version: 5,
+    theme: 'dark',
+    hideBalance: false,
+    updatedAt: new Date().toISOString(),
+    usdRate: USD_RATE_EST,
+    emergencyGoal: 1000,
+    fixedCommitmentsRemaining: 0,
+    accounts: [
+      {
+        id: 'debit-main',
+        name: `Cuenta Principal (${displayName})`,
+        kind: 'debit',
+        balance: bal,
+        limit: 0,
+        dueDay: null,
+        dueDate: null,
+        usdDebt: 0,
+        strategy: 'active',
+        frozen: false
+      },
+      {
+        id: 'debit-emergency',
+        name: 'Bóveda de Emergencia',
+        kind: 'debit',
+        balance: 0,
+        limit: 0,
+        dueDay: null,
+        dueDate: null,
+        usdDebt: 0,
+        strategy: 'active',
+        frozen: false
+      }
+    ],
+    transactions: bal > 0
+      ? [
+          {
+            id: `tx-init-${Date.now()}`,
+            type: 'income',
+            amount: bal,
+            date: new Date().toISOString().slice(0, 10),
+            desc: 'Saldo de apertura',
+            accountId: 'debit-main',
+            targetAccountId: null,
+            category: 'Otros Ingresos'
+          }
+        ]
+      : [],
+    syncConfig: {
+      token: '',
+      gistId: '',
+      lastSync: null
+    }
+  };
+}
+
+export function loadState(username = 'pcavero', userMeta = null) {
+  const key = vaultKey(username);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState();
+    let raw = localStorage.getItem(key);
+    // Seamless migration for @pcavero from v1-v5 legacy storage
+    if (!raw && username === 'pcavero') {
+      raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (raw) localStorage.setItem(key, raw);
+    }
+    if (!raw) {
+      const fresh =
+        username === 'pcavero'
+          ? createInitialState()
+          : createBlankUserState(userMeta?.displayName || username, userMeta?.initialBalance || 0);
+      localStorage.setItem(key, JSON.stringify(fresh));
+      return fresh;
+    }
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.accounts)) return createInitialState();
+    if (!parsed || !Array.isArray(parsed.accounts)) {
+      return username === 'pcavero' ? createInitialState() : createBlankUserState();
+    }
     if (parsed.emergencyGoal === undefined) parsed.emergencyGoal = 1000;
-    if (parsed.fixedCommitmentsRemaining === undefined) parsed.fixedCommitmentsRemaining = 300;
+    if (parsed.fixedCommitmentsRemaining === undefined) {
+      parsed.fixedCommitmentsRemaining = username === 'pcavero' ? 300 : 0;
+    }
     if (!parsed.theme) parsed.theme = 'dark';
+    if (parsed.hideBalance === undefined) parsed.hideBalance = false;
     return parsed;
   } catch {
-    return createInitialState();
+    return username === 'pcavero' ? createInitialState() : createBlankUserState();
   }
 }
 
-export function saveState(state) {
+export function saveState(state, username = 'pcavero') {
   state.updatedAt = new Date().toISOString();
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  localStorage.setItem(vaultKey(username), JSON.stringify(state));
+  if (username === 'pcavero') {
+    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(state));
+  }
 }
 
 export function formatPEN(num) {
@@ -252,7 +335,7 @@ export function getCfoBriefing(state) {
   };
 }
 
-export function applyTransaction(state, tx) {
+export function applyTransaction(state, tx, username = 'pcavero') {
   const amount = Number(tx.amount);
   const newTx = {
     ...tx,
@@ -280,11 +363,11 @@ export function applyTransaction(state, tx) {
   }
 
   state.transactions.unshift(newTx);
-  saveState(state);
+  saveState(state, username);
   return newTx;
 }
 
-export function deleteTransaction(state, txId) {
+export function deleteTransaction(state, txId, username = 'pcavero') {
   const idx = state.transactions.findIndex((t) => t.id === txId);
   if (idx === -1) return;
   const tx = state.transactions[idx];
@@ -305,7 +388,7 @@ export function deleteTransaction(state, txId) {
   }
 
   state.transactions.splice(idx, 1);
-  saveState(state);
+  saveState(state, username);
 }
 
 export function evaluatePurchase(state, itemName, amount) {
@@ -347,7 +430,7 @@ export function evaluatePurchase(state, itemName, amount) {
   };
 }
 
-export async function syncWithGist(state, direction = 'push') {
+export async function syncWithGist(state, direction = 'push', username = 'pcavero') {
   const { token, gistId } = state.syncConfig || {};
   if (!token) {
     throw new Error('Falta tu GitHub Personal Access Token (con permiso gist).');
@@ -359,28 +442,39 @@ export async function syncWithGist(state, direction = 'push') {
     'Content-Type': 'application/json'
   };
 
+  const fileName = username === 'pcavero' ? 'cfo-tesoreria-data.json' : `cfo-vault-${username}.json`;
+
   if (direction === 'pull') {
     if (!gistId) throw new Error('Ingresa un Gist ID para descargar tus datos.');
     const res = await fetch(`https://api.github.com/gists/${gistId.trim()}`, { headers });
     if (!res.ok) throw new Error(`Error GitHub (${res.status}): verifica tu Token y Gist ID.`);
     const data = await res.json();
-    const file = data.files?.['cfo-tesoreria-data.json'];
-    if (!file || !file.content) throw new Error('El Gist no contiene cfo-tesoreria-data.json.');
+    if (data.files?.['cfo-plasma-users.json']?.content) {
+      localStorage.setItem('cfo_plasma_users_v1', data.files['cfo-plasma-users.json'].content);
+    }
+    const file = data.files?.[fileName] || data.files?.['cfo-tesoreria-data.json'];
+    if (!file || !file.content) throw new Error(`El Gist no contiene datos para @${username}.`);
     const remoteState = JSON.parse(file.content);
     remoteState.syncConfig = { token: token.trim(), gistId: gistId.trim(), lastSync: new Date().toISOString() };
-    saveState(remoteState);
+    saveState(remoteState, username);
     return remoteState;
   }
 
   const payloadState = { ...state, syncConfig: { ...state.syncConfig, token: '', lastSync: new Date().toISOString() } };
-  const body = JSON.stringify({
-    description: 'CFO Personal - Tesorería Pro Sync Data',
-    public: false,
-    files: {
-      'cfo-tesoreria-data.json': {
-        content: JSON.stringify(payloadState, null, 2)
-      }
+  const filesPayload = {
+    [fileName]: {
+      content: JSON.stringify(payloadState, null, 2)
     }
+  };
+  const usersRaw = localStorage.getItem('cfo_plasma_users_v1');
+  if (usersRaw) {
+    filesPayload['cfo-plasma-users.json'] = { content: usersRaw };
+  }
+
+  const body = JSON.stringify({
+    description: 'CFO Personal - Plasma Multi-User Sync Vault',
+    public: false,
+    files: filesPayload
   });
 
   const url = gistId
@@ -393,6 +487,6 @@ export async function syncWithGist(state, direction = 'push') {
   const result = await res.json();
   state.syncConfig.gistId = result.id;
   state.syncConfig.lastSync = new Date().toISOString();
-  saveState(state);
+  saveState(state, username);
   return state;
 }

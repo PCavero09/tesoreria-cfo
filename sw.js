@@ -1,9 +1,10 @@
-const CACHE_NAME = 'cfo-tesoreria-v5';
+const CACHE_NAME = 'cfo-tesoreria-v6';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './auth.js',
   './store.js',
   './manifest.json',
   './icon.svg'

@@ -1,7 +1,20 @@
 import {
+  createUserByAdmin,
+  deleteUserByAdmin,
+  ensureUsersInitialized,
+  getCurrentSession,
+  getUsers,
+  loginUser,
+  logoutUser,
+  toggleUserActive,
+  updatePassword
+} from './auth.js';
+
+import {
   CATEGORIES,
   USD_RATE_EST,
   applyTransaction,
+  createBlankUserState,
   createInitialState,
   deleteTransaction,
   evaluatePurchase,
@@ -13,7 +26,8 @@ import {
   syncWithGist
 } from './store.js';
 
-let state = loadState();
+let session = null;
+let state = createInitialState();
 let currentView = 'dashboard';
 let currentTxType = 'expense';
 let txFilterType = 'all';
@@ -30,6 +44,8 @@ const VIEW_TITLES = {
 const SVG = {
   sun: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
   moon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+  eye: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  eyeOff: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`,
   plus: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
   send: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>`,
   swap: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>`,
@@ -41,9 +57,15 @@ const SVG = {
   trash: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>`
 };
 
+const authScreen = document.getElementById('authScreen');
+const appShell = document.getElementById('appShell');
 const viewContainer = document.getElementById('viewContainer');
 const viewTitle = document.getElementById('viewTitle');
 const toastEl = document.getElementById('toast');
+
+function activeUser() {
+  return session?.username || 'pcavero';
+}
 
 function showToast(msg) {
   toastEl.textContent = msg;
@@ -57,17 +79,293 @@ function todayISO() {
   return new Date(d.getTime() - offset).toISOString().slice(0, 10);
 }
 
+// ---------- AUTH & PLASMA LOCK GATE ----------
+
+function renderAuthScreen() {
+  const users = getUsers();
+  const chipsEl = document.getElementById('authUserChips');
+  if (chipsEl) {
+    chipsEl.innerHTML = users
+      .filter((u) => u.active !== false)
+      .map(
+        (u) => `
+        <button type="button" class="chip" data-pick-user="${u.username}">
+          @${u.username}${u.role === 'admin' ? ' · Admin' : ''}
+        </button>
+      `
+      )
+      .join('');
+
+    chipsEl.querySelectorAll('[data-pick-user]').forEach((btn) => {
+      btn.onclick = () => {
+        document.getElementById('authUsername').value = btn.dataset.pickUser;
+        document.getElementById('authSecret').focus();
+      };
+    });
+  }
+
+  const adminObj = users.find((u) => u.username === 'pcavero');
+  const hintEl = document.getElementById('authFirstHint');
+  if (hintEl) {
+    hintEl.hidden = !(adminObj && adminObj.isDefaultSecret);
+  }
+}
+
+function updateUserIdentityUI() {
+  if (!session) return;
+  const initial = (session.displayName || session.username || 'U').charAt(0).toUpperCase();
+  const topAvatar = document.getElementById('topbarAvatar');
+  const topUser = document.getElementById('topbarUsername');
+  const sideUser = document.getElementById('sidebarUserLabel');
+  if (topAvatar) topAvatar.textContent = initial;
+  if (topUser) topUser.textContent = `@${session.username}`;
+  if (sideUser) {
+    sideUser.textContent = `@${session.username} · ${session.role === 'admin' ? 'CEO / Admin' : 'Usuario'}`;
+  }
+}
+
+async function bootApp() {
+  const users = await ensureUsersInitialized();
+  const current = getCurrentSession();
+
+  if (current) {
+    const valid = users.find((u) => u.username === current.username && u.active !== false);
+    if (valid) {
+      session = {
+        username: valid.username,
+        displayName: valid.displayName,
+        role: valid.role
+      };
+      state = loadState(session.username, valid);
+      authScreen.hidden = true;
+      appShell.hidden = false;
+      updateUserIdentityUI();
+      render();
+      return;
+    }
+  }
+
+  logoutUser();
+  session = null;
+  appShell.hidden = true;
+  authScreen.hidden = false;
+  renderAuthScreen();
+}
+
+document.getElementById('authForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const uInput = document.getElementById('authUsername').value;
+  const sInput = document.getElementById('authSecret').value;
+  const submitBtn = document.getElementById('authSubmitBtn');
+
+  const res = await loginUser(uInput, sInput, true);
+  if (!res.ok) {
+    // 60fps.design Plasma Button Color Error Animation
+    submitBtn.classList.remove('plasma-error');
+    void submitBtn.offsetWidth;
+    submitBtn.classList.add('plasma-error');
+    submitBtn.textContent = res.error;
+    setTimeout(() => {
+      submitBtn.classList.remove('plasma-error');
+      submitBtn.textContent = 'Desbloquear Bóveda';
+    }, 1500);
+    return;
+  }
+
+  document.getElementById('authSecret').value = '';
+  session = res.user;
+  const userObj = getUsers().find((x) => x.username === session.username);
+  state = loadState(session.username, userObj);
+  authScreen.hidden = true;
+  appShell.hidden = false;
+  updateUserIdentityUI();
+  showToast(`Bienvenido, ${session.displayName}`);
+  render();
+});
+
+// ---------- MULTI-USER & SECURITY MODAL ----------
+
+function openUsersModal() {
+  if (!session) return;
+  const modal = document.getElementById('usersModal');
+  modal.hidden = false;
+  renderUsersModalContent();
+}
+
+function renderUsersModalContent() {
+  const wrap = document.getElementById('usersModalContent');
+  if (!wrap || !session) return;
+  const isAdmin = session.role === 'admin';
+  const users = getUsers();
+
+  wrap.innerHTML = `
+    <div class="tx-row" style="background:var(--surface)">
+      <div class="tx-left">
+        <div class="user-avatar-dot" style="width:38px;height:38px;font-size:0.95rem">
+          ${(session.displayName || session.username).charAt(0).toUpperCase()}
+        </div>
+        <div>
+          <div class="tx-desc">${session.displayName} <span class="badge ${isAdmin ? 'badge-primary' : 'badge-neutral'}">${isAdmin ? 'Admin' : 'User'}</span></div>
+          <div class="tx-sub">@${session.username} · Bóveda aislada</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-sm btn-danger" id="lockSessionBtn">Bloquear</button>
+    </div>
+
+    <form id="changePassForm" class="card" style="padding:14px">
+      <div style="font-size:0.84rem;font-weight:700;margin-bottom:8px">Cambiar mi clave o PIN</div>
+      <div style="display:flex;gap:8px">
+        <input type="password" id="newOwnPass" required minlength="4" placeholder="Nueva clave (mín. 4)" style="flex:1;min-height:40px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 12px;color:var(--text)" />
+        <button type="submit" class="btn btn-sm btn-ink">Actualizar</button>
+      </div>
+    </form>
+
+    ${
+      isAdmin
+        ? `
+      <form id="createUserForm" class="card form-stack" style="padding:14px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-size:0.88rem;font-weight:700">Crear Nuevo Usuario</span>
+          <span class="badge badge-accent">Panel CEO</span>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Usuario (@handle)</span>
+            <input type="text" id="newUsername" required placeholder="ej. socio1" autocapitalize="none" />
+          </label>
+          <label class="field">
+            <span>Nombre visible</span>
+            <input type="text" id="newDisplayName" required placeholder="Ej. Andrea" />
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Clave / PIN inicial</span>
+            <input type="password" id="newUserPass" required minlength="4" placeholder="Mín. 4 dígitos" />
+          </label>
+          <label class="field">
+            <span>Saldo apertura (S/)</span>
+            <input type="number" step="0.01" min="0" id="newUserBalance" value="0" inputmode="decimal" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Rol en la plataforma</span>
+          <select id="newUserRole">
+            <option value="user">Usuario estándar (Bóveda propia)</option>
+            <option value="admin">Administrador (Puede crear usuarios)</option>
+          </select>
+        </label>
+        <button type="submit" class="btn btn-ink btn-sm btn-full">+ Crear Usuario y Bóveda</button>
+      </form>
+
+      <div style="font-size:0.84rem;font-weight:700;margin-top:4px">Directorio de Usuarios (${users.length})</div>
+      <div class="list-stack">
+        ${users
+          .map(
+            (u) => `
+          <div class="tx-row">
+            <div>
+              <div class="tx-desc">
+                ${u.displayName} <span class="mono" style="font-weight:500;color:var(--text-muted)">@${u.username}</span>
+              </div>
+              <div class="tx-sub">
+                ${u.role === 'admin' ? 'Administrador' : 'Usuario'} · ${u.active === false ? 'Congelado' : 'Activo'}
+              </div>
+            </div>
+            <div style="display:flex;gap:6px">
+              ${
+                u.username !== session.username
+                  ? `
+                    <button type="button" class="btn btn-sm btn-ghost" data-toggle-user="${u.username}">
+                      ${u.active === false ? 'Activar' : 'Congelar'}
+                    </button>
+                    <button type="button" class="tx-del" data-remove-user="${u.username}" aria-label="Eliminar usuario">
+                      ${SVG.trash}
+                    </button>
+                  `
+                  : `<span class="badge badge-accent">Tú</span>`
+              }
+            </div>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    `
+        : ''
+    }
+  `;
+
+  document.getElementById('lockSessionBtn').onclick = () => {
+    document.getElementById('usersModal').hidden = true;
+    logoutUser();
+    bootApp();
+  };
+
+  document.getElementById('changePassForm').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const val = document.getElementById('newOwnPass').value;
+      await updatePassword(session.username, val);
+      document.getElementById('newOwnPass').value = '';
+      showToast('Clave actualizada con SHA-256');
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const createForm = document.getElementById('createUserForm');
+  if (createForm) {
+    createForm.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const created = await createUserByAdmin(session, {
+          username: document.getElementById('newUsername').value,
+          displayName: document.getElementById('newDisplayName').value,
+          secret: document.getElementById('newUserPass').value,
+          role: document.getElementById('newUserRole').value,
+          initialBalance: document.getElementById('newUserBalance').value
+        });
+        // Provision fresh vault for the newly created user
+        loadState(created.username, created);
+        showToast(`Usuario @${created.username} creado`);
+        renderUsersModalContent();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  }
+
+  wrap.querySelectorAll('[data-toggle-user]').forEach((btn) => {
+    btn.onclick = () => {
+      toggleUserActive(session, btn.dataset.toggleUser);
+      renderUsersModalContent();
+    };
+  });
+
+  wrap.querySelectorAll('[data-remove-user]').forEach((btn) => {
+    btn.onclick = () => {
+      const target = btn.dataset.removeUser;
+      if (confirm(`¿Eliminar permanentemente a @${target} y su bóveda?`)) {
+        deleteUserByAdmin(session, target);
+        showToast(`@${target} eliminado`);
+        renderUsersModalContent();
+      }
+    };
+  });
+}
+
 // ---------- THEME ENGINE ----------
 
 function resolveTheme(pref) {
   if (pref === 'system') {
     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
-  return pref === 'dark' ? 'dark' : 'light';
+  return pref === 'light' ? 'light' : 'dark';
 }
 
 function applyTheme(pref, persist = false) {
-  const themePref = pref || state.theme || 'light';
+  const themePref = pref || state.theme || 'dark';
   const resolved = resolveTheme(themePref);
   document.documentElement.setAttribute('data-theme', resolved);
 
@@ -79,7 +377,7 @@ function applyTheme(pref, persist = false) {
 
   if (persist) {
     state.theme = themePref;
-    saveState(state);
+    saveState(state, activeUser());
   }
 }
 
@@ -90,6 +388,7 @@ window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', ()
 // ---------- 60FPS COUNTER INTERPOLATION ----------
 
 function animateCounters() {
+  if (state.hideBalance) return;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   document.querySelectorAll('[data-count-to]').forEach((el) => {
     const target = Number(el.dataset.countTo) || 0;
@@ -277,7 +576,7 @@ function render28DayHeatmap(dailyCap) {
   return `<div class="heatmap-grid">${cells.join('')}</div>`;
 }
 
-// ---------- VIEW 1: INICIO (MI BILLETERA) ----------
+// ---------- VIEW 1: INICIO (PLASMA WALLET) ----------
 
 function renderDashboard() {
   const m = getMetrics(state);
@@ -286,29 +585,30 @@ function renderDashboard() {
     (a) => a.kind === 'credit' && a.strategy !== 'cancelled' && a.balance > 0
   );
   const recentTx = state.transactions.slice(0, 5);
-  const decCoveragePct = m.mainLiquid > 0 ? (m.urgentDecDebt / m.mainLiquid) * 100 : 100;
+  const decCoveragePct = m.mainLiquid > 0 ? (m.urgentDecDebt / m.mainLiquid) * 100 : 0;
+  const maskClass = state.hideBalance ? 'balance-masked' : '';
 
   return `
     <div class="account-pills-row">
       <button class="acc-pill" data-goto="cards">
-        <span class="acc-pill-dot" style="background:#16a34a">S/</span>
+        <span class="acc-pill-dot" style="background:radial-gradient(circle at 30% 28%, #4ade80, #15803d)">S/</span>
         <span class="acc-pill-meta">
           <span class="acc-pill-label">PEN · Débito</span>
-          <span class="acc-pill-val">${formatPEN(m.mainLiquid)}</span>
+          <span class="acc-pill-val ${maskClass}">${formatPEN(m.mainLiquid)}</span>
         </span>
       </button>
       <button class="acc-pill" data-goto="cards">
-        <span class="acc-pill-dot" style="background:#dc2626">TC</span>
+        <span class="acc-pill-dot" style="background:radial-gradient(circle at 30% 28%, #f87171, #b91c1c)">TC</span>
         <span class="acc-pill-meta">
           <span class="acc-pill-label">Deuda Total</span>
-          <span class="acc-pill-val">${formatPEN(m.totalDebtPEN)}</span>
+          <span class="acc-pill-val ${maskClass}">${formatPEN(m.totalDebtPEN)}</span>
         </span>
       </button>
       <button class="acc-pill" data-goto="cards">
-        <span class="acc-pill-dot" style="background:#d97706">EF</span>
+        <span class="acc-pill-dot" style="background:radial-gradient(circle at 30% 28%, #fbbf24, #b45309)">EF</span>
         <span class="acc-pill-meta">
           <span class="acc-pill-label">Emergencia</span>
-          <span class="acc-pill-val">${formatPEN(m.emergencyFund)}</span>
+          <span class="acc-pill-val ${maskClass}">${formatPEN(m.emergencyFund)}</span>
         </span>
       </button>
       <button class="acc-pill-add" id="pillAddAccount" aria-label="Nueva tarjeta o cuenta">
@@ -317,11 +617,16 @@ function renderDashboard() {
     </div>
 
     <section class="hero-balance">
-      <span class="hero-label">Liquidez disponible</span>
-      <div class="hero-amount" data-count-to="${m.mainLiquid}">${formatPEN(m.mainLiquid)}</div>
+      <div style="display:inline-flex;align-items:center;gap:6px">
+        <span class="hero-label">Liquidez disponible</span>
+        <button type="button" id="togglePrivacyBtn" aria-label="Ocultar o mostrar saldo" style="background:none;border:none;color:var(--text-muted);cursor:pointer;display:grid;place-items:center;padding:3px">
+          ${state.hideBalance ? SVG.eyeOff : SVG.eye}
+        </button>
+      </div>
+      <div class="hero-amount ${maskClass}" data-count-to="${m.mainLiquid}">${formatPEN(m.mainLiquid)}</div>
       <div class="hero-sub-pills">
         <span class="badge badge-accent">Tope ${formatPEN(m.dailySafeCap)}/día</span>
-        <span class="badge ${briefing.level === 'danger' ? 'badge-danger' : 'badge-neutral'}">
+        <span class="badge ${briefing.level === 'danger' && m.urgentDecDebt > 0 ? 'badge-danger' : 'badge-neutral'}">
           ${m.urgentDecDebt > 0 ? `Urgente Dic: ${formatPEN(m.urgentDecDebt)}` : `Libre real: ${formatPEN(m.freeCashAfterUrgent)}`}
         </span>
       </div>
@@ -348,7 +653,7 @@ function renderDashboard() {
 
     <section class="card">
       ${renderBulletGraph({
-        title: 'Compromiso Urgente Diciembre vs. Liquidez',
+        title: 'Compromiso Urgente vs. Liquidez',
         valueLabel: `${formatPEN(m.urgentDecDebt)} / ${formatPEN(m.mainLiquid)}`,
         fillPct: decCoveragePct,
         targetPct: 70,
@@ -365,7 +670,7 @@ function renderDashboard() {
         <button class="pill-link" data-goto="transactions">Ver todos</button>
       </div>
       <div class="list-stack">
-        ${recentTx.map(renderTxRow).join('')}
+        ${recentTx.length ? recentTx.map(renderTxRow).join('') : `<p class="kpi-sub">Sin movimientos aún. Toca + Registrar para empezar.</p>`}
       </div>
     </section>
 
@@ -413,7 +718,7 @@ function renderDashboard() {
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Proyección de Caja</h3>
-          <span class="badge badge-accent">18 Dic – 10 Ene</span>
+          <span class="badge badge-accent">Flujo estimado</span>
         </div>
         <div class="chart-wrap">
           ${renderCashFlowChart(m)}
@@ -423,7 +728,7 @@ function renderDashboard() {
   `;
 }
 
-// ---------- VIEW 2: MOVIMIENTOS (3-Second Hero + 14d Sparkline + Date Groups) ----------
+// ---------- VIEW 2: MOVIMIENTOS ----------
 
 function renderTxRow(tx) {
   const acc = state.accounts.find((a) => a.id === tx.accountId);
@@ -550,7 +855,7 @@ function renderTransactions() {
   `;
 }
 
-// ---------- VIEW 3: TARJETAS (3-Second Hero + Total Credit Bullet + Visual Bank Skins) ----------
+// ---------- VIEW 3: TARJETAS (PLASMA METALLIC TIERS + 1-TAP FREEZE) ----------
 
 function getBrandClass(acc) {
   if (acc.id === 'debit-emergency') return 'brand-ef';
@@ -591,7 +896,7 @@ function renderCards() {
         safeZonePct: 30,
         color: totalUtilPct > 30 ? 'var(--danger)' : 'var(--accent)',
         leftLegend: 'Zona saludable SBS < 30%',
-        rightLegend: 'Meta: solo iO activa (S/ 270 máx)'
+        rightLegend: 'Meta: uso controlado'
       })}
     </section>
 
@@ -600,57 +905,65 @@ function renderCards() {
       <button class="pill-link" id="addNewCardBtn">+ Agregar</button>
     </div>
     <section class="cards-grid">
-      ${credits
-        .map((c) => {
-          const util = c.limit > 0 ? Math.min(100, (c.balance / c.limit) * 100) : 0;
-          const statusLabel =
-            c.strategy === 'cancelled'
-              ? 'Cancelada · No Adeudo'
-              : c.strategy === 'liquidate'
-              ? 'Liquidar y Cancelar'
-              : 'Única Activa (<30%)';
+      ${
+        credits.length === 0
+          ? `<p class="kpi-sub">Sin tarjetas de crédito registradas. Toca + Agregar para añadir una.</p>`
+          : credits
+              .map((c) => {
+                const util = c.limit > 0 ? Math.min(100, (c.balance / c.limit) * 100) : 0;
+                const statusLabel = c.frozen
+                  ? 'Congelada'
+                  : c.strategy === 'cancelled'
+                  ? 'Cancelada · No Adeudo'
+                  : c.strategy === 'liquidate'
+                  ? 'Liquidar y Cancelar'
+                  : 'Plasma Core (<30%)';
 
-          return `
-            <div class="bank-visual ${getBrandClass(c)} ${c.strategy === 'cancelled' ? 'is-cancelled' : ''}">
-              <div style="display:flex;justify-content:space-between;align-items:flex-start">
-                <div>
-                  <span class="bank-glass-pill">${statusLabel}</span>
-                  <h4 style="margin-top:8px;font-size:1.05rem;font-weight:700">${c.name}</h4>
-                </div>
-                ${SVG.chip}
-              </div>
+                return `
+                  <div class="bank-visual ${getBrandClass(c)} ${c.strategy === 'cancelled' ? 'is-cancelled' : ''} ${c.frozen ? 'is-frozen' : ''}">
+                    <div style="display:flex;justify-content:space-between;align-items:flex-start">
+                      <div>
+                        <span class="bank-glass-pill">${statusLabel}</span>
+                        <h4 style="margin-top:8px;font-size:1.05rem;font-weight:700">${c.name}</h4>
+                      </div>
+                      ${SVG.chip}
+                    </div>
 
-              <div style="margin:14px 0 10px">
-                <div class="bank-visual-num">${formatPEN(c.balance)}</div>
-                <div style="font-size:0.74rem;opacity:0.8;margin-top:2px">
-                  Línea ${formatPEN(c.limit)} · Pago día ${c.dueDay || '-'}${c.usdDebt ? ` · +$${c.usdDebt.toFixed(2)} USD` : ''}
-                </div>
-                <div style="height:5px;background:rgba(255,255,255,0.2);border-radius:99px;margin-top:8px;overflow:hidden">
-                  <div style="height:100%;width:${util}%;background:${util > 30 ? '#fca5a5' : '#6ee7b7'}"></div>
-                </div>
-              </div>
+                    <div style="margin:14px 0 10px">
+                      <div class="bank-visual-num">${formatPEN(c.balance)}</div>
+                      <div style="font-size:0.74rem;opacity:0.8;margin-top:2px">
+                        Línea ${formatPEN(c.limit)} · Pago día ${c.dueDay || '-'}${c.usdDebt ? ` · +$${c.usdDebt.toFixed(2)} USD` : ''}
+                      </div>
+                      <div style="height:5px;background:rgba(255,255,255,0.2);border-radius:99px;margin-top:8px;overflow:hidden">
+                        <div style="height:100%;width:${util}%;background:${util > 30 ? '#fca5a5' : '#6ee7b7'}"></div>
+                      </div>
+                    </div>
 
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                ${
-                  c.strategy !== 'cancelled'
-                    ? `<button class="bank-btn" data-quick-pay="${c.id}">Pagar ahora</button>`
-                    : ''
-                }
-                <button class="bank-btn ghost" data-edit-card="${c.id}">Editar</button>
-                ${
-                  c.strategy === 'liquidate' && c.balance <= 0.01
-                    ? `<button class="bank-btn" data-cancel-card="${c.id}">Confirmar cierre</button>`
-                    : ''
-                }
-              </div>
-            </div>
-          `;
-        })
-        .join('')}
+                    <div style="display:flex;gap:8px;flex-wrap:wrap">
+                      ${
+                        c.strategy !== 'cancelled'
+                          ? `
+                            <button class="bank-btn" data-quick-pay="${c.id}">Pagar</button>
+                            <button class="bank-btn ghost" data-freeze-card="${c.id}">${c.frozen ? 'Descongelar' : 'Congelar'}</button>
+                          `
+                          : ''
+                      }
+                      <button class="bank-btn ghost" data-edit-card="${c.id}">Editar</button>
+                      ${
+                        c.strategy === 'liquidate' && c.balance <= 0.01
+                          ? `<button class="bank-btn" data-cancel-card="${c.id}">Confirmar cierre</button>`
+                          : ''
+                      }
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+      }
     </section>
 
     <div class="section-header" style="margin-top:8px">
-      <h3 class="section-title">Cuentas de Débito & Reservas</h3>
+      <h3 class="section-title">Cuentas de Débito & Bóvedas</h3>
     </div>
     <section class="cards-grid">
       ${debits
@@ -658,7 +971,7 @@ function renderCards() {
           (d) => `
           <div class="bank-visual ${getBrandClass(d)}" style="min-height:146px">
             <div style="display:flex;justify-content:space-between;align-items:center">
-              <span class="bank-glass-pill">Débito Disponible</span>
+              <span class="bank-glass-pill">Plasma Vault · PEN</span>
               ${SVG.chip}
             </div>
             <div style="margin:10px 0">
@@ -681,7 +994,7 @@ function renderCards() {
   `;
 }
 
-// ---------- VIEW 4: AUDITOR CFO (3-Second Hero + Live Slider Simulator + Split Bars) ----------
+// ---------- VIEW 4: AUDITOR CFO ----------
 
 function renderCFO() {
   const m = getMetrics(state);
@@ -699,18 +1012,22 @@ function renderCFO() {
       </div>
     </section>
 
-    <section class="card">
-      ${renderBulletGraph({
-        title: 'Regla Tarjeta iO (Tope estricto 30% = S/ 270)',
-        valueLabel: `${formatPEN(m.ioCard ? m.ioCard.balance : 0)} / S/ 900`,
-        fillPct: m.ioUtilPct,
-        targetPct: 30,
-        safeZonePct: 30,
-        color: m.ioUtilPct > 30 ? 'var(--danger)' : 'var(--accent)',
-        leftLegend: 'Meta uso mensual ≤ S/ 270',
-        rightLegend: 'Pago 100% cada día 7–8'
-      })}
-    </section>
+    ${
+      m.ioCard
+        ? `<section class="card">
+            ${renderBulletGraph({
+              title: 'Regla Tarjeta Activa (Tope estricto 30%)',
+              valueLabel: `${formatPEN(m.ioCard.balance)} / ${formatPEN(m.ioCard.limit)}`,
+              fillPct: m.ioUtilPct,
+              targetPct: 30,
+              safeZonePct: 30,
+              color: m.ioUtilPct > 30 ? 'var(--danger)' : 'var(--accent)',
+              leftLegend: `Meta uso mensual ≤ ${formatPEN(m.ioMaxAllowed)}`,
+              rightLegend: 'Pago 100% cada día 7–8'
+            })}
+          </section>`
+        : ''
+    }
 
     <section class="grid-2">
       <div class="card">
@@ -757,7 +1074,7 @@ function renderCFO() {
       </div>
       <div class="list-stack">
         <div class="tx-row">
-          <div><strong>18–20 Dic</strong> · Ripley (S/ 553.45) + AMEX (S/ 625.50 + $10.37)</div>
+          <div><strong>18–20 Dic</strong> · Ripley + AMEX</div>
           <span class="badge badge-danger">Cancelar</span>
         </div>
         <div class="tx-row">
@@ -765,7 +1082,7 @@ function renderCFO() {
           <span class="badge badge-warn">Cero TC</span>
         </div>
         <div class="tx-row">
-          <div><strong>07 Ene</strong> · Liquidar CMR (S/ 963.68) + iO (S/ 584.78)</div>
+          <div><strong>07 Ene</strong> · Liquidar CMR + iO</div>
           <span class="badge badge-accent">Cancelar CMR</span>
         </div>
       </div>
@@ -779,7 +1096,7 @@ function renderCFO() {
   `;
 }
 
-// ---------- VIEW 5: REPORTES & AJUSTES (3-Second Hero + 28d Heatmap + Ranked Bars) ----------
+// ---------- VIEW 5: REPORTES & AJUSTES ----------
 
 function renderReports() {
   const m = getMetrics(state);
@@ -797,14 +1114,15 @@ function renderReports() {
   const maxVal = entries.length ? entries[0][1] : 1;
 
   const { token, gistId, lastSync } = state.syncConfig || {};
-  const themePref = state.theme || 'light';
+  const themePref = state.theme || 'dark';
+  const usersCount = getUsers().length;
 
   return `
     <section class="hero-balance" style="padding-top:4px">
       <span class="hero-label">Ahorro anual TCEA proyectado</span>
       <div class="hero-amount text-accent" data-count-to="${annualTceaSaved}">${formatPEN(annualTceaSaved)}</div>
       <div class="hero-sub-pills">
-        <span class="badge badge-accent">~S/ 139.23/mes liberados al cancelar 3 TCs</span>
+        <span class="badge badge-accent">~S/ 139.23/mes liberados</span>
         <span class="badge badge-neutral">Meta Emergencia: ${formatPEN(m.emergencyFund)} / ${formatPEN(state.emergencyGoal)}</span>
       </div>
     </section>
@@ -850,6 +1168,15 @@ function renderReports() {
       </div>
 
       <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Cuenta & Usuarios (${usersCount})</h3>
+          <span class="badge badge-primary">@${activeUser()}</span>
+        </div>
+        <button type="button" class="btn btn-ink btn-sm btn-full" id="openUsersFromSettings">
+          ${session?.role === 'admin' ? 'Gestionar Usuarios / Crear Cuenta' : 'Mi Seguridad & Sesión'}
+        </button>
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
         <div class="card-header">
           <h3 class="card-title">Tema Visual</h3>
         </div>
@@ -900,7 +1227,7 @@ function renderReports() {
             <input type="text" id="syncGistId" value="${gistId || ''}" placeholder="Auto al subir" />
           </label>
           <div style="display:flex;flex-wrap:wrap;gap:8px">
-            <button type="button" class="btn btn-ink btn-sm" id="pushGistBtn">Subir a Nube</button>
+            <button type="button" class="btn btn-ink btn-sm" id="pushGistBtn">Subir Bóvedas</button>
             <button type="button" class="btn btn-accent btn-sm" id="pullGistBtn">Descargar</button>
           </div>
           ${lastSync ? `<span class="kpi-sub">Sync: ${new Date(lastSync).toLocaleTimeString('es-PE')}</span>` : ''}
@@ -969,7 +1296,10 @@ function updateAccountHint() {
   }
 
   const alertBox = document.getElementById('txCfoAlert');
-  if (currentTxType === 'expense' && acc && acc.strategy === 'liquidate') {
+  if (currentTxType === 'expense' && acc && acc.frozen) {
+    alertBox.hidden = false;
+    alertBox.textContent = `❄️ ${acc.name} está CONGELADA. Descongélala en Tarjetas si necesitas usarla.`;
+  } else if (currentTxType === 'expense' && acc && acc.strategy === 'liquidate') {
     alertBox.hidden = false;
     alertBox.textContent = `${acc.name}: prohibido usar (en cancelación).`;
   } else if (currentTxType === 'expense' && acc && acc.id === 'cc-io') {
@@ -1099,6 +1429,18 @@ function render() {
 }
 
 function bindViewEvents() {
+  const togglePrivacyBtn = document.getElementById('togglePrivacyBtn');
+  if (togglePrivacyBtn) {
+    togglePrivacyBtn.onclick = () => {
+      state.hideBalance = !state.hideBalance;
+      saveState(state, activeUser());
+      render();
+    };
+  }
+
+  const openUsersFromSettings = document.getElementById('openUsersFromSettings');
+  if (openUsersFromSettings) openUsersFromSettings.onclick = () => openUsersModal();
+
   const qaAddExpense = document.getElementById('qaAddExpense');
   if (qaAddExpense) qaAddExpense.onclick = () => openTxModal('expense');
 
@@ -1122,10 +1464,22 @@ function bindViewEvents() {
     });
   });
 
+  document.querySelectorAll('[data-freeze-card]').forEach((btn) => {
+    btn.onclick = () => {
+      const card = state.accounts.find((a) => a.id === btn.dataset.freezeCard);
+      if (card) {
+        card.frozen = !card.frozen;
+        saveState(state, activeUser());
+        showToast(card.frozen ? `${card.name} congelada` : `${card.name} activa`);
+        render();
+      }
+    };
+  });
+
   document.querySelectorAll('[data-del-tx]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (confirm('¿Eliminar movimiento y revertir saldo?')) {
-        deleteTransaction(state, btn.dataset.delTx);
+        deleteTransaction(state, btn.dataset.delTx, activeUser());
         showToast('Eliminado');
         render();
       }
@@ -1144,7 +1498,6 @@ function bindViewEvents() {
     });
   });
 
-  // Live Interactive CFO Simulator
   const simRange = document.getElementById('simRange');
   const updateSim = (val) => {
     const amt = Number(val) || 0;
@@ -1162,7 +1515,6 @@ function bindViewEvents() {
     chip.onclick = () => updateSim(chip.dataset.simVal);
   });
 
-  // Split-bar Payday Helper
   document.querySelectorAll('[data-payday]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.payday;
@@ -1172,8 +1524,8 @@ function bindViewEvents() {
           <div class="verdict-box approved">
             <strong>Día 22 · S/ 630.00</strong>
             <div class="split-bar">
-              <div style="width:16%;background:var(--warn)" title="Emergencia 16%"></div>
-              <div style="width:84%;background:var(--accent)" title="Caja Fija 84%"></div>
+              <div style="width:16%;background:var(--warn)"></div>
+              <div style="width:84%;background:var(--accent)"></div>
             </div>
             <p class="kpi-sub">S/ 100 Emergencia (16%) · S/ 530 Caja Fija (84%).</p>
             <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPay22">Registrar S/ 630</button>
@@ -1239,7 +1591,7 @@ function bindViewEvents() {
       container.querySelectorAll('[data-del-tx]').forEach((btn) => {
         btn.addEventListener('click', () => {
           if (confirm('¿Eliminar movimiento y revertir saldo?')) {
-            deleteTransaction(state, btn.dataset.delTx);
+            deleteTransaction(state, btn.dataset.delTx, activeUser());
             showToast('Eliminado');
             render();
           }
@@ -1276,7 +1628,7 @@ function bindViewEvents() {
         card.strategy = 'cancelled';
         card.balance = 0;
         card.usdDebt = 0;
-        saveState(state);
+        saveState(state, activeUser());
         showToast(`${card.name} cancelada`);
         render();
       }
@@ -1290,7 +1642,7 @@ function bindViewEvents() {
       state.fixedCommitmentsRemaining = Number(document.getElementById('paramFixed').value) || 0;
       state.emergencyGoal = Number(document.getElementById('paramGoal').value) || 1000;
       state.usdRate = Number(document.getElementById('paramUsd').value) || USD_RATE_EST;
-      saveState(state);
+      saveState(state, activeUser());
       showToast('Guardado');
       render();
     };
@@ -1302,10 +1654,10 @@ function bindViewEvents() {
       try {
         state.syncConfig.token = document.getElementById('syncToken').value.trim();
         state.syncConfig.gistId = document.getElementById('syncGistId').value.trim();
-        saveState(state);
-        showToast('Subiendo...');
-        state = await syncWithGist(state, 'push');
-        showToast('Sincronizado');
+        saveState(state, activeUser());
+        showToast('Subiendo bóvedas...');
+        state = await syncWithGist(state, 'push', activeUser());
+        showToast('Sincronizado en GitHub');
         render();
       } catch (err) {
         alert(err.message);
@@ -1320,7 +1672,7 @@ function bindViewEvents() {
         state.syncConfig.token = document.getElementById('syncToken').value.trim();
         state.syncConfig.gistId = document.getElementById('syncGistId').value.trim();
         showToast('Descargando...');
-        state = await syncWithGist(state, 'pull');
+        state = await syncWithGist(state, 'pull', activeUser());
         showToast('Actualizado');
         render();
       } catch (err) {
@@ -1337,14 +1689,14 @@ function bindViewEvents() {
         const acc = state.accounts.find((a) => a.id === t.accountId)?.name || '';
         rows.push([t.date, t.type, t.amount, `"${t.desc}"`, `"${t.category}"`, `"${acc}"`]);
       });
-      downloadFile(`tesoreria-${todayISO()}.csv`, rows.map((r) => r.join(',')).join('\n'), 'text/csv');
+      downloadFile(`plasma-${activeUser()}-${todayISO()}.csv`, rows.map((r) => r.join(',')).join('\n'), 'text/csv');
     };
   }
 
   const exportJsonBtn = document.getElementById('exportJsonBtn');
   if (exportJsonBtn) {
     exportJsonBtn.onclick = () => {
-      downloadFile(`tesoreria-${todayISO()}.json`, JSON.stringify(state, null, 2), 'application/json');
+      downloadFile(`plasma-${activeUser()}-${todayISO()}.json`, JSON.stringify(state, null, 2), 'application/json');
     };
   }
 
@@ -1359,7 +1711,7 @@ function bindViewEvents() {
           const parsed = JSON.parse(reader.result);
           if (!parsed.accounts || !parsed.transactions) throw new Error('Archivo inválido');
           state = parsed;
-          saveState(state);
+          saveState(state, activeUser());
           showToast('Restaurado');
           render();
         } catch (err) {
@@ -1373,10 +1725,13 @@ function bindViewEvents() {
   const resetDataBtn = document.getElementById('resetDataBtn');
   if (resetDataBtn) {
     resetDataBtn.onclick = () => {
-      if (confirm('¿Reiniciar a la base inicial?')) {
-        state = createInitialState();
-        saveState(state);
-        showToast('Reiniciado');
+      if (confirm('¿Reiniciar los datos de esta bóveda?')) {
+        state =
+          activeUser() === 'pcavero'
+            ? createInitialState()
+            : createBlankUserState(session?.displayName || activeUser(), 0);
+        saveState(state, activeUser());
+        showToast('Bóveda reiniciada');
         render();
       }
     };
@@ -1414,8 +1769,11 @@ document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
 const desktopAddBtn = document.getElementById('desktopAddBtn');
 if (desktopAddBtn) desktopAddBtn.onclick = () => openTxModal('expense');
 
-const profileCfoBtn = document.getElementById('profileCfoBtn');
-if (profileCfoBtn) profileCfoBtn.onclick = () => switchView('cfo');
+const userMenuBtn = document.getElementById('userMenuBtn');
+if (userMenuBtn) userMenuBtn.onclick = () => openUsersModal();
+
+const desktopUsersBtn = document.getElementById('desktopUsersBtn');
+if (desktopUsersBtn) desktopUsersBtn.onclick = () => openUsersModal();
 
 const settingsShortcutBtn = document.getElementById('settingsShortcutBtn');
 if (settingsShortcutBtn) settingsShortcutBtn.onclick = () => switchView('reports');
@@ -1491,6 +1849,11 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
     showToast('Ingresa un monto mayor a S/ 0.00');
     return;
   }
+  const acc = state.accounts.find((a) => a.id === document.getElementById('txAccount').value);
+  if (currentTxType === 'expense' && acc?.frozen) {
+    showToast('Tarjeta congelada: descongélala primero');
+    return;
+  }
   const tx = {
     type: currentTxType,
     amount,
@@ -1508,7 +1871,7 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
         ? 'Pago Tarjeta de Crédito'
         : document.getElementById('txCategory').value
   };
-  applyTransaction(state, tx);
+  applyTransaction(state, tx, activeUser());
   document.getElementById('txModal').hidden = true;
   showToast('Movimiento guardado');
   render();
@@ -1529,14 +1892,15 @@ document.getElementById('cardForm').addEventListener('submit', (e) => {
     dueDay: isCredit ? Number(document.getElementById('cardDueDay').value) : null,
     dueDate: null,
     usdDebt: isCredit ? Number(document.getElementById('cardUsdDebt').value) : 0,
-    strategy: isCredit ? document.getElementById('cardStrategy').value : 'active'
+    strategy: isCredit ? document.getElementById('cardStrategy').value : 'active',
+    frozen: false
   };
 
   const idx = state.accounts.findIndex((a) => a.id === data.id);
   if (idx >= 0) state.accounts[idx] = { ...state.accounts[idx], ...data };
   else state.accounts.push(data);
 
-  saveState(state);
+  saveState(state, activeUser());
   document.getElementById('cardModal').hidden = true;
   showToast('Guardado');
   render();
@@ -1546,4 +1910,4 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-render();
+bootApp();
