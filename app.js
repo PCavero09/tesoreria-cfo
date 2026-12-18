@@ -6,6 +6,7 @@ import {
   deleteTransaction,
   evaluatePurchase,
   formatPEN,
+  getCfoBriefing,
   getMetrics,
   loadState,
   saveState,
@@ -15,6 +16,7 @@ import {
 let state = loadState();
 let currentView = 'dashboard';
 let currentTxType = 'expense';
+let txFilterType = 'all';
 
 const VIEW_TITLES = {
   dashboard: 'Dashboard Ejecutivo',
@@ -24,7 +26,6 @@ const VIEW_TITLES = {
   reports: 'Reportes & Sincronización'
 };
 
-// DOM Refs
 const viewContainer = document.getElementById('viewContainer');
 const viewTitle = document.getElementById('viewTitle');
 const currentDateLabel = document.getElementById('currentDateLabel');
@@ -76,21 +77,81 @@ function switchView(view) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+// ---------- SVG CHARTS ----------
+
+function renderCashFlowChart(m) {
+  const points = [
+    { label: '18 Dic', val: m.mainLiquid },
+    { label: '20 Dic', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 200) },
+    { label: '22 Dic', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 200 + 630) },
+    { label: '27 Dic', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 400 + 630) },
+    { label: '03 Ene', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 600 + 630) },
+    { label: '07 Ene', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 600 + 630 + 1170 - m.janDebt) },
+    { label: '10 Ene', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 800 + 630 + 1170 - m.janDebt) }
+  ];
+
+  const w = 620;
+  const h = 175;
+  const padX = 36;
+  const padY = 22;
+  const maxVal = Math.max(...points.map((p) => p.val), 2000);
+  const stepX = (w - padX * 2) / (points.length - 1);
+
+  const coords = points.map((p, i) => {
+    const x = padX + i * stepX;
+    const y = h - padY - (p.val / maxVal) * (h - padY * 2);
+    return { ...p, x, y };
+  });
+
+  const polyline = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+  const area = `${padX},${h - padY} ${polyline} ${coords[coords.length - 1].x.toFixed(1)},${h - padY}`;
+
+  return `
+    <svg viewBox="0 0 ${w} ${h}" class="svg-chart" role="img" aria-label="Proyección de Liquidez">
+      <defs>
+        <linearGradient id="cfGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.38"/>
+          <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.02"/>
+        </linearGradient>
+      </defs>
+      <line x1="${padX}" y1="${h - padY}" x2="${w - padX}" y2="${h - padY}" stroke="rgba(148,163,184,0.2)" />
+      <polygon points="${area}" fill="url(#cfGrad)" />
+      <polyline points="${polyline}" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linejoin="round" />
+      ${coords
+        .map(
+          (c) => `
+        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="#10b981" stroke="#0b1120" stroke-width="1.5" />
+        <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-family="JetBrains Mono, monospace">S/${Math.round(c.val)}</text>
+        <text x="${c.x.toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="#94a3b8" font-size="9.5">${c.label}</text>
+      `
+        )
+        .join('')}
+    </svg>
+  `;
+}
+
 // ---------- VIEW RENDERERS ----------
 
 function renderDashboard() {
   const m = getMetrics(state);
+  const briefing = getCfoBriefing(state);
   const urgentCards = state.accounts.filter(
     (a) => a.kind === 'credit' && a.strategy !== 'cancelled' && a.balance > 0
   );
-  const recentTx = state.transactions.slice(0, 6);
+  const recentTx = state.transactions.slice(0, 5);
+  const efPct = Math.min(100, (m.emergencyFund / (state.emergencyGoal || 1000)) * 100);
 
   return `
+    <div class="briefing-banner ${briefing.level}">
+      <div class="briefing-title">⚡ ${briefing.title}</div>
+      <div class="briefing-detail">${briefing.detail}</div>
+    </div>
+
     <section class="kpi-grid">
       <div class="kpi-card">
         <span class="kpi-label">Liquidez Principal</span>
         <span class="kpi-value mono text-accent">${formatPEN(m.mainLiquid)}</span>
-        <span class="kpi-sub">Libre post-urgentes: ${formatPEN(m.freeCashAfterUrgent)}</span>
+        <span class="kpi-sub">Libre real: ${formatPEN(m.freeCashAfterUrgent)}</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Deuda Total Tarjetas</span>
@@ -100,19 +161,32 @@ function renderDashboard() {
       <div class="kpi-card">
         <span class="kpi-label">Tope Diario Seguro</span>
         <span class="kpi-value mono text-primary">${formatPEN(m.dailySafeCap)}</span>
-        <span class="kpi-sub">Faltan ${m.daysToPayday} días al próximo sueldo</span>
+        <span class="kpi-sub">${m.daysToPayday}d al sueldo · Res. fija ${formatPEN(m.fixedReserve)}</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Fondo Emergencia</span>
         <span class="kpi-value mono text-warn">${formatPEN(m.emergencyFund)}</span>
-        <span class="kpi-sub">Propinas colchón: ${formatPEN(m.tipsFund)}</span>
+        <div class="progress-track" style="margin-top:4px;height:6px">
+          <div class="progress-fill" style="width:${efPct}%;background:var(--warn)"></div>
+        </div>
+        <span class="kpi-sub">Meta: ${formatPEN(state.emergencyGoal)} (${efPct.toFixed(0)}%)</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h3 class="card-title">📈 Proyección de Liquidez Net-Zero Deuda (18 Dic – 10 Ene)</h3>
+        <span class="badge badge-accent">Incl. Sueldos + Mozo</span>
+      </div>
+      <div class="chart-wrap">
+        ${renderCashFlowChart(m)}
       </div>
     </section>
 
     <section class="grid-2">
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">🚨 Próximos Vencimientos & Liquidación</h3>
+          <h3 class="card-title">🚨 Vencimientos & Plan de Liquidación</h3>
           <span class="badge badge-danger">Cero Mínimos</span>
         </div>
         <div class="list-stack">
@@ -154,22 +228,21 @@ function renderDashboard() {
           <span class="badge ${m.ioUtilPct > 30 ? 'badge-danger' : 'badge-accent'}">${m.ioUtilPct.toFixed(0)}% uso</span>
         </div>
         <p class="kpi-sub" style="margin-bottom:10px">
-          Saldo actual iO: <strong class="mono">${formatPEN(m.ioCard ? m.ioCard.balance : 0)}</strong> / Línea ${formatPEN(m.ioCard ? m.ioCard.limit : 900)}.
-          ${m.ioUtilPct > 30 ? 'Excede el 30% recomendado: prohibido usar hasta liquidar el 07/01.' : 'Dentro del rango saludable.'}
+          Saldo iO: <strong class="mono">${formatPEN(m.ioCard ? m.ioCard.balance : 0)}</strong> / Línea ${formatPEN(m.ioCard ? m.ioCard.limit : 900)}.
         </p>
-        <div class="progress-track" style="margin-bottom:16px">
+        <div class="progress-track" style="margin-bottom:14px">
           <div class="progress-fill" style="width:${Math.min(100, m.ioUtilPct)}%; background:${m.ioUtilPct > 30 ? 'var(--danger)' : 'var(--accent)'}"></div>
         </div>
 
-        <div class="card-header" style="margin-top:12px">
+        <div class="card-header" style="margin-top:10px">
           <h3 class="card-title">⚡ Auditor Rápido: ¿Puedo comprar?</h3>
         </div>
         <form id="dashAuditForm" class="form-stack">
           <div class="form-row">
             <input type="text" id="auditItemDash" placeholder="Ej. Zapatillas, Cena..." style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:9px 12px;color:var(--text)" />
-            <input type="number" step="0.01" min="1" id="auditAmountDash" placeholder="Monto S/" required style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:9px 12px;color:var(--text)" />
+            <input type="number" step="0.01" min="1" id="auditAmountDash" placeholder="Monto S/" required inputmode="decimal" style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:9px 12px;color:var(--text)" />
           </div>
-          <button type="submit" class="btn btn-primary btn-sm">Auditar Compra (Regla Mozo S/ 100)</button>
+          <button type="submit" class="btn btn-primary btn-sm">Auditar Compra (1 día mozo = S/ 100)</button>
         </form>
         <div id="dashAuditResult"></div>
       </div>
@@ -218,6 +291,19 @@ function renderTxRow(tx) {
   `;
 }
 
+function getFilteredTransactions(searchQuery = '') {
+  return state.transactions.filter((t) => {
+    const typeOk = txFilterType === 'all' || t.type === txFilterType;
+    const q = searchQuery.toLowerCase();
+    const qOk =
+      !q ||
+      t.desc.toLowerCase().includes(q) ||
+      t.category.toLowerCase().includes(q) ||
+      t.date.includes(q);
+    return typeOk && qOk;
+  });
+}
+
 function renderTransactions() {
   const totalIn = state.transactions
     .filter((t) => t.type === 'income')
@@ -228,6 +314,8 @@ function renderTransactions() {
   const totalPay = state.transactions
     .filter((t) => t.type === 'payment')
     .reduce((s, t) => s + t.amount, 0);
+
+  const list = getFilteredTransactions();
 
   return `
     <section class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">
@@ -247,14 +335,20 @@ function renderTransactions() {
 
     <section class="card">
       <div class="card-header">
-        <h3 class="card-title">Historial Completo (${state.transactions.length})</h3>
+        <h3 class="card-title">Historial Completo (${list.length})</h3>
         <div style="display:flex;gap:8px">
-          <input type="search" id="txSearch" placeholder="Buscar..." style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);font-size:0.82rem" />
+          <input type="search" id="txSearch" placeholder="Buscar..." style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);font-size:0.82rem;width:130px" />
           <button class="btn btn-sm btn-primary" id="txViewAddBtn">+ Agregar</button>
         </div>
       </div>
+      <div class="filter-bar">
+        <button class="chip ${txFilterType === 'all' ? 'active' : ''}" data-filter-type="all">Todos</button>
+        <button class="chip ${txFilterType === 'income' ? 'active' : ''}" data-filter-type="income">Ingresos</button>
+        <button class="chip ${txFilterType === 'expense' ? 'active' : ''}" data-filter-type="expense">Gastos</button>
+        <button class="chip ${txFilterType === 'payment' ? 'active' : ''}" data-filter-type="payment">Pagos TC</button>
+      </div>
       <div class="list-stack" id="txFullList">
-        ${state.transactions.map(renderTxRow).join('')}
+        ${list.length ? list.map(renderTxRow).join('') : `<p class="kpi-sub">No hay movimientos en esta vista.</p>`}
       </div>
     </section>
   `;
@@ -283,6 +377,11 @@ function renderCards() {
             </div>
             <div class="wallet-card-actions">
               <button class="btn btn-sm btn-ghost" data-edit-card="${d.id}">Editar Saldo</button>
+              ${
+                d.id === 'debit-emergency'
+                  ? `<button class="btn btn-sm btn-accent" id="quickTransferEF">+ Aportar al Fondo</button>`
+                  : ''
+              }
             </div>
           </div>
         `
@@ -343,6 +442,8 @@ function renderCards() {
 
 function renderCFO() {
   const m = getMetrics(state);
+  const estMonthlyInterestSaved = 2142 * 0.065; // ~6.5% mensual entre TCEA revolvente y desgravamen de Ripley+AMEX+CMR
+
   return `
     <section class="grid-2">
       <div class="card">
@@ -373,7 +474,7 @@ function renderCFO() {
           <span class="badge badge-accent">Regla de Tesorería</span>
         </div>
         <p class="kpi-sub" style="margin-bottom:12px">
-          Selecciona qué cobro recibiste hoy para ver la distribución exacta recomendada y registrarlo en 1 clic:
+          Selecciona qué cobro recibiste hoy para ver la distribución exacta y registrarlo en 1 clic:
         </p>
         <div class="list-stack">
           <button class="btn btn-ghost" data-payday="22">📅 Día 22 — Sueldo 35% (S/ 630.00)</button>
@@ -386,8 +487,8 @@ function renderCFO() {
 
     <section class="card">
       <div class="card-header">
-        <h3 class="card-title">📋 Hoja de Ruta de Liquidación (Dic 2026 – Ene 2027)</h3>
-        <span class="badge badge-warn">Tope diario actual: ${formatPEN(m.dailySafeCap)}</span>
+        <h3 class="card-title">📋 Hoja de Ruta & Ahorro TCEA</h3>
+        <span class="badge badge-accent">Ahorro est.: ~${formatPEN(estMonthlyInterestSaved)}/mes en intereses</span>
       </div>
       <div class="list-stack">
         <div class="tx-row">
@@ -395,7 +496,7 @@ function renderCFO() {
           <span class="badge badge-danger">Llamar y Cancelar</span>
         </div>
         <div class="tx-row">
-          <div><strong>22 Dic – 06 Ene:</strong> Vivir solo con saldo libre + Sueldo 22/12 (S/ 630) + Mozo (S/ 400)</div>
+          <div><strong>22 Dic – 06 Ene:</strong> Vivir dentro del tope (${formatPEN(m.dailySafeCap)}/día) + Sueldo 22/12 (S/ 630) + Mozo (S/ 400)</div>
           <span class="badge badge-warn">Cero Tarjetas</span>
         </div>
         <div class="tx-row">
@@ -412,7 +513,6 @@ function renderCFO() {
 }
 
 function renderReports() {
-  // Aggregate expenses by category
   const byCat = {};
   state.transactions
     .filter((t) => t.type === 'expense')
@@ -452,6 +552,30 @@ function renderReports() {
                   .join('')}
               </div>`
         }
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
+        <h4 style="font-size:0.88rem;margin-bottom:10px">⚙️ Parámetros de Tesorería CFO</h4>
+        <form id="cfoParamsForm" class="form-stack">
+          <div class="form-row">
+            <label class="field">
+              <span>Reserva Gastos Fijos (S/)</span>
+              <input type="number" step="10" min="0" id="paramFixed" value="${state.fixedCommitmentsRemaining}" />
+            </label>
+            <label class="field">
+              <span>Meta Fondo Emergencia (S/)</span>
+              <input type="number" step="50" min="100" id="paramGoal" value="${state.emergencyGoal}" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="field">
+              <span>Tipo de Cambio USD (S/)</span>
+              <input type="number" step="0.01" min="2" id="paramUsd" value="${state.usdRate}" />
+            </label>
+            <div style="display:flex;align-items:flex-end">
+              <button type="submit" class="btn btn-primary btn-sm btn-full">Guardar Parámetros</button>
+            </div>
+          </div>
+        </form>
       </div>
 
       <div class="card">
@@ -460,7 +584,7 @@ function renderReports() {
           <span class="badge ${token && gistId ? 'badge-accent' : 'badge-warn'}">${token && gistId ? 'Conectado' : 'Local'}</span>
         </div>
         <p class="kpi-sub" style="margin-bottom:10px">
-          Para sincronizar tu celular y tu PC en tiempo real usando tu cuenta de GitHub sin servidor de pago, pega un <strong>Personal Access Token</strong> (con permiso <code>gist</code>). Si dejas el Gist ID vacío y presionas <em>Subir</em>, se creará un Gist privado automáticamente.
+          Sincroniza tu smartphone y desktop en tiempo real con un <strong>Personal Access Token</strong> de GitHub (permiso <code>gist</code>).
         </p>
         <form id="syncForm" class="form-stack">
           <label class="field">
@@ -613,7 +737,6 @@ function render() {
 }
 
 function bindViewEvents() {
-  // Quick pay buttons
   document.querySelectorAll('[data-quick-pay]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = state.accounts.find((a) => a.id === btn.dataset.quickPay);
@@ -625,7 +748,6 @@ function bindViewEvents() {
     });
   });
 
-  // Delete transaction
   document.querySelectorAll('[data-del-tx]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (confirm('¿Eliminar este movimiento y revertir su impacto en saldo?')) {
@@ -636,12 +758,10 @@ function bindViewEvents() {
     });
   });
 
-  // Goto buttons
   document.querySelectorAll('[data-goto]').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.goto));
   });
 
-  // Dashboard Audit Form
   const dashAudit = document.getElementById('dashAuditForm');
   if (dashAudit) {
     dashAudit.addEventListener('submit', (e) => {
@@ -654,7 +774,6 @@ function bindViewEvents() {
     });
   }
 
-  // CFO Full Audit Form
   const cfoAudit = document.getElementById('cfoAuditForm');
   if (cfoAudit) {
     cfoAudit.addEventListener('submit', (e) => {
@@ -667,7 +786,6 @@ function bindViewEvents() {
     });
   }
 
-  // Payday Helper
   document.querySelectorAll('[data-payday]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.payday;
@@ -730,28 +848,40 @@ function bindViewEvents() {
     });
   });
 
-  // Search in Transactions
+  // Filters & Search in Transactions
+  document.querySelectorAll('[data-filter-type]').forEach((chip) => {
+    chip.onclick = () => {
+      txFilterType = chip.dataset.filterType;
+      render();
+    };
+  });
+
   const txSearch = document.getElementById('txSearch');
   if (txSearch) {
     txSearch.addEventListener('input', (e) => {
-      const q = e.target.value.toLowerCase();
-      const filtered = state.transactions.filter(
-        (t) =>
-          t.desc.toLowerCase().includes(q) ||
-          t.category.toLowerCase().includes(q) ||
-          t.date.includes(q)
-      );
-      document.getElementById('txFullList').innerHTML = filtered.map(renderTxRow).join('');
-      bindViewEvents();
+      const list = getFilteredTransactions(e.target.value);
+      document.getElementById('txFullList').innerHTML = list.length
+        ? list.map(renderTxRow).join('')
+        : `<p class="kpi-sub">Sin coincidencias.</p>`;
     });
   }
 
   const txViewAddBtn = document.getElementById('txViewAddBtn');
   if (txViewAddBtn) txViewAddBtn.onclick = () => openTxModal('expense');
 
-  // Cards view buttons
   const addNewCardBtn = document.getElementById('addNewCardBtn');
   if (addNewCardBtn) addNewCardBtn.onclick = () => openCardModal(null);
+
+  const quickTransferEF = document.getElementById('quickTransferEF');
+  if (quickTransferEF) {
+    quickTransferEF.onclick = () =>
+      openTxModal('income', {
+        amount: 100,
+        desc: 'Aporte a Fondo de Emergencia',
+        accountId: 'debit-emergency',
+        category: 'Otros Ingresos'
+      });
+  }
 
   document.querySelectorAll('[data-edit-card]').forEach((b) => {
     b.onclick = () => openCardModal(b.dataset.editCard);
@@ -771,7 +901,19 @@ function bindViewEvents() {
     };
   });
 
-  // Reports & Sync
+  const cfoParamsForm = document.getElementById('cfoParamsForm');
+  if (cfoParamsForm) {
+    cfoParamsForm.onsubmit = (e) => {
+      e.preventDefault();
+      state.fixedCommitmentsRemaining = Number(document.getElementById('paramFixed').value) || 0;
+      state.emergencyGoal = Number(document.getElementById('paramGoal').value) || 1000;
+      state.usdRate = Number(document.getElementById('paramUsd').value) || USD_RATE_EST;
+      saveState(state);
+      showToast('Parámetros CFO actualizados');
+      render();
+    };
+  }
+
   const pushBtn = document.getElementById('pushGistBtn');
   if (pushBtn) {
     pushBtn.onclick = async () => {
@@ -1001,10 +1143,8 @@ document.getElementById('cardForm').addEventListener('submit', (e) => {
   render();
 });
 
-// Register Service Worker for PWA
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-// Initial Render
 render();

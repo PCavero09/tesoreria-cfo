@@ -10,6 +10,7 @@ export const CATEGORIES = {
     'Vivienda / Aporte Casa',
     'Salud',
     'Ocio / Salidas',
+    'Gasto Hormiga',
     'Otros'
   ],
   income: [
@@ -25,10 +26,11 @@ export const CATEGORIES = {
 
 export function createInitialState() {
   return {
-    version: 1,
+    version: 2,
     updatedAt: new Date().toISOString(),
     usdRate: USD_RATE_EST,
-    monthlyFixedBudget: 600,
+    emergencyGoal: 1000,
+    fixedCommitmentsRemaining: 300,
     accounts: [
       {
         id: 'debit-main',
@@ -134,6 +136,8 @@ export function loadState() {
     if (!raw) return createInitialState();
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.accounts)) return createInitialState();
+    if (parsed.emergencyGoal === undefined) parsed.emergencyGoal = 1000;
+    if (parsed.fixedCommitmentsRemaining === undefined) parsed.fixedCommitmentsRemaining = 300;
     return parsed;
   } catch {
     return createInitialState();
@@ -172,11 +176,14 @@ export function getMetrics(state) {
     .filter((c) => c.id === 'cc-ripley' || c.id === 'cc-amex')
     .reduce((s, c) => s + c.balance + (c.usdDebt || 0) * rate, 0);
 
+  const janDebt = credits
+    .filter((c) => c.id === 'cc-cmr' || c.id === 'cc-io')
+    .reduce((s, c) => s + c.balance + (c.usdDebt || 0) * rate, 0);
+
   const ioCard = credits.find((c) => c.id === 'cc-io');
   const ioMaxAllowed = ioCard ? ioCard.limit * 0.3 : 270;
   const ioUtilPct = ioCard && ioCard.limit > 0 ? (ioCard.balance / ioCard.limit) * 100 : 0;
 
-  // Days until next office payday (7th or 22nd)
   const now = new Date();
   const day = now.getDate();
   let daysToPayday = 1;
@@ -187,8 +194,13 @@ export function getMetrics(state) {
     daysToPayday = Math.max(1, Math.ceil((nextMonth7 - now) / 86400000));
   }
 
-  const freeCashAfterUrgent = Math.max(0, mainLiquid - urgentDecDebt);
+  const fixedReserve = Number(state.fixedCommitmentsRemaining) || 0;
+  const freeCashAfterUrgent = Math.max(0, mainLiquid - urgentDecDebt - fixedReserve);
   const dailySafeCap = freeCashAfterUrgent / Math.max(1, daysToPayday);
+
+  // Estimated monthly interest+insurance saved by cancelling Ripley, AMEX, CMR (~7% avg monthly revolving/desgravamen)
+  const cancelledCards = credits.filter((c) => c.strategy === 'cancelled').length;
+  const liquidationRemaining = credits.filter((c) => c.strategy === 'liquidate').length;
 
   return {
     mainLiquid,
@@ -197,13 +209,44 @@ export function getMetrics(state) {
     totalDebit,
     totalDebtPEN,
     urgentDecDebt,
+    janDebt,
+    fixedReserve,
     freeCashAfterUrgent,
     dailySafeCap,
     daysToPayday,
     ioCard,
     ioMaxAllowed,
     ioUtilPct,
+    cancelledCards,
+    liquidationRemaining,
     netWorth: totalDebit - totalDebtPEN
+  };
+}
+
+export function getCfoBriefing(state) {
+  const m = getMetrics(state);
+  const ripley = state.accounts.find((a) => a.id === 'cc-ripley');
+  const amex = state.accounts.find((a) => a.id === 'cc-amex');
+  const cmr = state.accounts.find((a) => a.id === 'cc-cmr');
+
+  if ((ripley && ripley.balance > 0) || (amex && amex.balance > 0)) {
+    return {
+      level: 'danger',
+      title: 'PRIORIDAD CRÍTICA: Liquidar Ripley y AMEX (Vencen 20 y 21 Dic)',
+      detail: `Tienes ${formatPEN(m.mainLiquid)} en débito. Ejecuta ambos pagos (${formatPEN(m.urgentDecDebt)}) hoy mismo, llama para pedir liquidación final y exige tu Constancia de No Adeudo.`
+    };
+  }
+  if (cmr && cmr.balance > 0) {
+    return {
+      level: 'warn',
+      title: 'FASE 2 EN CURSO: Proteger Caja hasta el 07 de Enero',
+      detail: `Ripley y AMEX cubiertas. Tu tope diario seguro es ${formatPEN(m.dailySafeCap)}/día. El 07/01 con tu 65% (S/ 1,170) liquidas CMR (${formatPEN(cmr.balance)}) e iO.`
+    };
+  }
+  return {
+    level: 'accent',
+    title: 'TESORERÍA SANEADA: Modo Crecimiento & Fondo de Emergencia',
+    detail: `Deudas de liquidación en cero. Mantén iO bajo ${formatPEN(m.ioMaxAllowed)} (30%) y acelera tu Fondo de Emergencia (${formatPEN(m.emergencyFund)} / ${formatPEN(state.emergencyGoal)}).`
   };
 }
 
@@ -271,26 +314,24 @@ export function evaluatePurchase(state, itemName, amount) {
     .filter((a) => a.kind === 'credit' && a.strategy === 'liquidate')
     .reduce((s, a) => s + a.balance + (a.usdDebt || 0) * (state.usdRate || USD_RATE_EST), 0);
 
+  if (amount <= 0 || Number.isNaN(amount)) return null;
+
   let verdict = 'APROBADO';
   let cssClass = 'approved';
   let reason = '';
 
-  if (amount <= 0 || Number.isNaN(amount)) {
-    return null;
-  }
-
-  if (remainingAfterUrgent < 150) {
+  if (remainingAfterUrgent < 120) {
     verdict = 'RECHAZADO';
     cssClass = 'rejected';
-    reason = `Este gasto compromete tu liquidez inmediata para cubrir Ripley/AMEX y tus gastos básicos hasta el próximo abono. Te dejaría solo ${formatPEN(Math.max(0, remainingAfterUrgent))} libres tras pagos urgentes.`;
+    reason = `Compromete tu liquidez operativa tras cubrir pagos urgentes y reserva fija (${formatPEN(m.fixedReserve)}). Te dejaría solo ${formatPEN(Math.max(0, remainingAfterUrgent))} libres.`;
   } else if (activeLiquidationDebt > 0 && amount > m.dailySafeCap * 1.5) {
     verdict = 'DIFERIR 48 HORAS';
     cssClass = 'defer';
-    reason = `Aún tienes ${formatPEN(activeLiquidationDebt)} en tarjetas en liquidación (Ripley/AMEX/CMR). El monto supera 1.5x tu tope diario seguro (${formatPEN(m.dailySafeCap)}/día). Espera 48h y evalúa si es necesidad real.`;
+    reason = `Aún tienes ${formatPEN(activeLiquidationDebt)} en tarjetas por cancelar. El gasto excede 1.5x tu tope diario (${formatPEN(m.dailySafeCap)}/día). Espera 48h antes de decidir.`;
   } else {
     verdict = 'APROBADO';
     cssClass = 'approved';
-    reason = `No compromete tus vencimientos inmediatos ni tu meta de pago de iO. Tu caja libre post-obligaciones urgentes queda en ${formatPEN(remainingAfterUrgent)}.`;
+    reason = `No compromete tus pagos ni tu reserva fija. Tu caja libre queda en ${formatPEN(remainingAfterUrgent)}.`;
   }
 
   return {
@@ -329,7 +370,6 @@ export async function syncWithGist(state, direction = 'push') {
     return remoteState;
   }
 
-  // Push (create new private gist if gistId is empty)
   const payloadState = { ...state, syncConfig: { ...state.syncConfig, token: '', lastSync: new Date().toISOString() } };
   const body = JSON.stringify({
     description: 'CFO Personal - Tesorería Pro Sync Data',
