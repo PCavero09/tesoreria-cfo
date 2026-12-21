@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mi-wallet-v9';
+const CACHE_NAME = 'mi-wallet-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -25,9 +25,18 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+// Network-first so deployed updates appear immediately while keeping offline fallback
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    fetch(event.request)
+      .then((res) => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

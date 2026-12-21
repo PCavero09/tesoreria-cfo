@@ -258,6 +258,10 @@ export function loadState(username = 'pcavero', userMeta = null) {
       parsed.fixedCommitmentsRemaining = username === 'pcavero' ? 300 : 0;
     }
     if (!parsed.theme) parsed.theme = 'light';
+    if (!parsed.miWalletV10) {
+      parsed.miWalletV10 = true;
+      parsed.theme = 'light';
+    }
     if (parsed.hideBalance === undefined) parsed.hideBalance = false;
     migratePeruAccounts(parsed, username);
     return parsed;
