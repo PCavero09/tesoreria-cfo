@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cfo-tesoreria-v8';
+const CACHE_NAME = 'mi-wallet-v9';
 const ASSETS = [
   './',
   './index.html',

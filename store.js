@@ -178,7 +178,7 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
   return {
     version: 7,
     peruV7: true,
-    theme: 'dark',
+    theme: 'light',
     hideBalance: false,
     updatedAt: new Date().toISOString(),
     usdRate: USD_RATE_EST,
@@ -257,7 +257,7 @@ export function loadState(username = 'pcavero', userMeta = null) {
     if (parsed.fixedCommitmentsRemaining === undefined) {
       parsed.fixedCommitmentsRemaining = username === 'pcavero' ? 300 : 0;
     }
-    if (!parsed.theme) parsed.theme = 'dark';
+    if (!parsed.theme) parsed.theme = 'light';
     if (parsed.hideBalance === undefined) parsed.hideBalance = false;
     migratePeruAccounts(parsed, username);
     return parsed;

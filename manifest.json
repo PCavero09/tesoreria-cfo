@@ -1,11 +1,11 @@
 {
-  "name": "CFO Personal - Tesorería Pro",
-  "short_name": "Tesorería Pro",
-  "description": "Control financiero personal, flujo de caja en soles, tarjetas de crédito/débito y auditor CFO.",
+  "name": "Mi Wallet",
+  "short_name": "Mi Wallet",
+  "description": "Control financiero personal en Soles, bancos de Perú, Yape, Plin y tarjetas.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#070b14",
-  "theme_color": "#0b1120",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
   "orientation": "portrait-primary",
   "icons": [
     {

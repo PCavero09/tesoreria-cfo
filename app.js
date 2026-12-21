@@ -73,7 +73,7 @@ function saveFilters() {
 }
 
 const VIEW_TITLES = {
-  dashboard: 'Mi Billetera',
+  dashboard: 'Mi Wallet',
   transactions: 'Movimientos',
   cards: 'Tarjetas',
   cfo: 'Auditor CFO',
@@ -444,12 +444,12 @@ function resolveTheme(pref) {
 }
 
 function applyTheme(pref, persist = false) {
-  const themePref = pref || state.theme || 'dark';
+  const themePref = pref || state.theme || 'light';
   const resolved = resolveTheme(themePref);
   document.documentElement.setAttribute('data-theme', resolved);
 
   const meta = document.getElementById('metaThemeColor');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f4f4f7' : '#090a0e');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#ffffff' : '#090a0e');
 
   const btn = document.getElementById('themeToggleBtn');
   if (btn) btn.innerHTML = resolved === 'light' ? SVG.moon : SVG.sun;
@@ -505,7 +505,7 @@ function updateSyncStatusUI() {
 
 function switchView(view) {
   currentView = view;
-  viewTitle.textContent = VIEW_TITLES[view] || 'Mi Billetera';
+  viewTitle.textContent = VIEW_TITLES[view] || 'Mi Wallet';
   document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
@@ -677,7 +677,7 @@ function bankStyle(acc) {
 
 function debitPillLabel(acc) {
   const b = bankMeta(acc);
-  if (!b) return 'Bóveda · PEN';
+  if (!b) return 'Mi Wallet · PEN';
   return acc.wallet && WALLETS[acc.wallet] ? `${b.name} · ${WALLETS[acc.wallet].name}` : b.name;
 }
 
@@ -1144,7 +1144,7 @@ function renderCards() {
                   ? 'Cancelada · No Adeudo'
                   : c.strategy === 'liquidate'
                   ? 'Liquidar y Cancelar'
-                  : 'Plasma Core (<30%)';
+                  : 'Mi Wallet Core (<30%)';
 
                 return `
                   <div class="bank-visual ${getBrandClass(c)} ${c.strategy === 'cancelled' ? 'is-cancelled' : ''} ${c.frozen ? 'is-frozen' : ''}">
@@ -1347,7 +1347,7 @@ function renderReports() {
   const maxVal = entries.length ? entries[0][1] : 1;
 
   const { token, gistId, lastSync } = state.syncConfig || {};
-  const themePref = state.theme || 'dark';
+  const themePref = state.theme || 'light';
   const usersCount = getUsers().length;
 
   return `
