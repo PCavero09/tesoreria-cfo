@@ -43,11 +43,34 @@ let session = null;
 let state = createInitialState();
 let currentView = 'dashboard';
 let currentTxType = 'expense';
-let txFilterType = 'all';
 let numpadRaw = '';
-let txAccountFilter = 'all';
-let txChannelFilter = 'all';
 let txChannel = null;
+let toastTimer = null;
+let lastDeleted = null;
+
+function loadFilters() {
+  try {
+    return JSON.parse(sessionStorage.getItem('cfo_filters_v1') || '{}');
+  } catch {
+    return {};
+  }
+}
+const savedFilters = loadFilters();
+let txFilterType = savedFilters.type || 'all';
+let txAccountFilter = savedFilters.account || 'all';
+let txChannelFilter = savedFilters.channel || 'all';
+let txSearchQuery = savedFilters.q || '';
+
+function saveFilters() {
+  try {
+    sessionStorage.setItem(
+      'cfo_filters_v1',
+      JSON.stringify({ type: txFilterType, account: txAccountFilter, channel: txChannelFilter, q: txSearchQuery })
+    );
+  } catch {
+    // ignore
+  }
+}
 
 const VIEW_TITLES = {
   dashboard: 'Mi Billetera',
@@ -83,10 +106,50 @@ function activeUser() {
   return session?.username || 'pcavero';
 }
 
-function showToast(msg) {
-  toastEl.textContent = msg;
+function showToast(msg, undoCallback = null) {
+  clearTimeout(toastTimer);
+  toastEl.innerHTML = '';
+  const span = document.createElement('span');
+  span.textContent = msg;
+  toastEl.appendChild(span);
+  if (undoCallback) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-undo';
+    btn.textContent = 'Deshacer';
+    btn.onclick = () => {
+      clearTimeout(toastTimer);
+      toastEl.classList.remove('show');
+      undoCallback();
+    };
+    toastEl.appendChild(btn);
+  }
   toastEl.classList.add('show');
-  setTimeout(() => toastEl.classList.remove('show'), 2500);
+  toastTimer = setTimeout(() => {
+    toastEl.classList.remove('show');
+    lastDeleted = null;
+  }, undoCallback ? 5000 : 2500);
+}
+
+function handleDeleteTx(txId) {
+  const removed = deleteTransaction(state, txId, activeUser());
+  if (!removed) return;
+  lastDeleted = removed;
+  haptic(12);
+  render();
+  showToast('Movimiento eliminado', () => {
+    if (!lastDeleted) return;
+    const { tx, index } = lastDeleted;
+    lastDeleted = null;
+    applyTransaction(state, tx, activeUser());
+    const created = state.transactions.shift();
+    if (created) {
+      state.transactions.splice(Math.min(index, state.transactions.length), 0, created);
+      saveState(state, activeUser());
+    }
+    showToast('Restaurado');
+    render();
+  });
 }
 
 function todayISO() {
@@ -221,8 +284,8 @@ function renderUsersModalContent() {
           ${(session.displayName || session.username).charAt(0).toUpperCase()}
         </div>
         <div>
-          <div class="tx-desc">${session.displayName} <span class="badge ${isAdmin ? 'badge-primary' : 'badge-neutral'}">${isAdmin ? 'Admin' : 'User'}</span></div>
-          <div class="tx-sub">@${session.username} · Bóveda aislada</div>
+          <div class="tx-desc">${esc(session.displayName)} <span class="badge ${isAdmin ? 'badge-primary' : 'badge-neutral'}">${isAdmin ? 'Admin' : 'User'}</span></div>
+          <div class="tx-sub">@${esc(session.username)} · Bóveda aislada</div>
         </div>
       </div>
       <button type="button" class="btn btn-sm btn-danger" id="lockSessionBtn">Bloquear</button>
@@ -455,11 +518,12 @@ function switchView(view) {
 function renderBulletGraph({ title, valueLabel, fillPct, targetPct, safeZonePct = 30, color, leftLegend, rightLegend }) {
   const clampedFill = Math.max(0, Math.min(100, fillPct));
   const clampedTarget = Math.max(0, Math.min(100, targetPct));
+  const maskClass = state.hideBalance ? 'balance-masked' : '';
   return `
     <div class="bullet-wrap">
       <div class="bullet-head">
         <span style="font-weight:600">${title}</span>
-        <span class="mono" style="font-weight:700">${valueLabel}</span>
+        <span class="mono ${maskClass}" style="font-weight:700">${valueLabel}</span>
       </div>
       <div class="bullet-track">
         <div class="bullet-zone-safe" style="width:${safeZonePct}%"></div>
@@ -554,8 +618,8 @@ function render14DayBars() {
           const incH = Math.max(d.inc > 0 ? 4 : 0, (d.inc / max) * 58);
           const outH = Math.max(d.out > 0 ? 4 : 0, (d.out / max) * 58);
           return `
-            <rect x="${x}" y="${68 - incH}" width="10" height="${incH}" rx="3" fill="var(--accent)" opacity="0.85" />
-            <rect x="${x + 12}" y="${68 - outH}" width="10" height="${outH}" rx="3" fill="var(--danger)" opacity="0.85" />
+            <rect x="${x}" y="${68 - incH}" width="10" height="${incH}" rx="3" fill="var(--accent)" opacity="0.85" data-bar-info="${d.iso} · Ingreso +${formatPEN(d.inc)} · Salida -${formatPEN(d.out)}" style="cursor:pointer" />
+            <rect x="${x + 12}" y="${68 - outH}" width="10" height="${outH}" rx="3" fill="var(--danger)" opacity="0.85" data-bar-info="${d.iso} · Ingreso +${formatPEN(d.inc)} · Salida -${formatPEN(d.out)}" style="cursor:pointer" />
             <text x="${x + 11}" y="84" text-anchor="middle" fill="var(--text-muted)" font-size="9">${d.label}</text>
           `;
         })
@@ -584,9 +648,9 @@ function render28DayHeatmap(dailyCap) {
     else if (spent > cap * 1.5) lvl = 'lvl-4';
 
     cells.push(`
-      <div class="heat-cell ${lvl} ${iso === todayStr ? 'today' : ''}" title="${iso}: ${formatPEN(spent)}">
+      <button type="button" class="heat-cell ${lvl} ${iso === todayStr ? 'today' : ''}" data-heat-info="${iso} · Gasto ${formatPEN(spent)}" aria-label="${iso}: ${formatPEN(spent)}">
         <span>${iso.slice(8, 10)}</span>
-      </div>
+      </button>
     `);
   }
   return `<div class="heatmap-grid">${cells.join('')}</div>`;
@@ -902,7 +966,7 @@ function renderTxRow(tx) {
         </div>
       </div>
       <div class="tx-right">
-        <span class="tx-amount ${colorClass}">${sign}${formatPEN(tx.amount)}</span>
+        <span class="tx-amount ${colorClass} ${state.hideBalance ? 'balance-masked' : ''}">${sign}${formatPEN(tx.amount)}</span>
         <button class="tx-del" data-del-tx="${tx.id}" aria-label="Eliminar">${SVG.trash}</button>
       </div>
     </div>
@@ -971,7 +1035,7 @@ function renderTransactions() {
     .reduce((s, t) => s + t.amount, 0);
   const netFlow = totalIn - totalOut - totalPay;
 
-  const list = getFilteredTransactions();
+  const list = getFilteredTransactions(txSearchQuery);
 
   return `
     <section class="hero-balance" style="padding-top:4px">
@@ -989,7 +1053,7 @@ function renderTransactions() {
     <section class="card">
       <div class="card-header">
         <h3 class="card-title">Pulso últimos 14 días</h3>
-        <span class="badge badge-neutral">Verde: Ingreso · Rojo: Salida</span>
+        <span class="badge badge-neutral" id="barTapPill">Toca una barra para ver detalle</span>
       </div>
       ${render14DayBars()}
     </section>
@@ -998,7 +1062,7 @@ function renderTransactions() {
       <div class="card-header">
         <h3 class="card-title">Libro Mayor (${list.length})</h3>
         <div style="display:flex;gap:8px">
-          <input type="search" id="txSearch" placeholder="Buscar..." style="min-height:36px;background:var(--surface-strong);border:1px solid var(--border);border-radius:999px;padding:6px 12px;color:var(--text);font-size:0.82rem;width:130px" />
+          <input type="search" id="txSearch" value="${esc(txSearchQuery)}" placeholder="Buscar..." aria-label="Buscar movimientos" style="min-height:38px;background:var(--surface-strong);border:1px solid var(--border);border-radius:999px;padding:6px 12px;color:var(--text);font-size:0.82rem;width:130px" />
           <button class="btn btn-sm btn-ink" id="txViewAddBtn">+ Nuevo</button>
         </div>
       </div>
@@ -1039,10 +1103,11 @@ function renderCards() {
     .reduce((s, c) => s + (c.limit || 0), 0);
   const totalUtilPct = totalLimit > 0 ? (m.totalDebtPEN / totalLimit) * 100 : 0;
 
+  const maskClass = state.hideBalance ? 'balance-masked' : '';
   return `
     <section class="hero-balance" style="padding-top:4px">
       <span class="hero-label">Deuda total tarjetas</span>
-      <div class="hero-amount text-danger" data-count-to="${m.totalDebtPEN}">${formatPEN(m.totalDebtPEN)}</div>
+      <div class="hero-amount text-danger ${maskClass}" data-count-to="${m.totalDebtPEN}">${formatPEN(m.totalDebtPEN)}</div>
       <div class="hero-sub-pills">
         <span class="badge badge-accent">Activos débito: ${formatPEN(m.totalDebit)}</span>
         <span class="badge ${m.netWorth >= 0 ? 'badge-accent' : 'badge-warn'}">Patrimonio neto: ${formatPEN(m.netWorth)}</span>
@@ -1092,7 +1157,7 @@ function renderCards() {
                     </div>
 
                     <div style="margin:14px 0 10px">
-                      <div class="bank-visual-num">${formatPEN(c.balance)}</div>
+                      <div class="bank-visual-num ${maskClass}">${formatPEN(c.balance)}</div>
                       <div style="font-size:0.74rem;opacity:0.8;margin-top:2px">
                         Línea ${formatPEN(c.limit)} · Pago día ${c.dueDay || '-'}${c.usdDebt ? ` · +$${c.usdDebt.toFixed(2)} USD` : ''}
                       </div>
@@ -1137,8 +1202,8 @@ function renderCards() {
               ${SVG.chip}
             </div>
             <div style="margin:10px 0">
-              <div style="font-size:0.85rem;opacity:0.85">${d.name}</div>
-              <div class="bank-visual-num">${formatPEN(d.balance)}</div>
+              <div style="font-size:0.85rem;opacity:0.85">${esc(d.name)}</div>
+              <div class="bank-visual-num ${maskClass}">${formatPEN(d.balance)}</div>
             </div>
             <div style="display:flex;gap:8px">
               <button class="bank-btn ghost" data-edit-card="${d.id}">Ajustar</button>
@@ -1299,7 +1364,7 @@ function renderReports() {
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Mapa de Calor de Gastos (28 días)</h3>
-          <span class="badge badge-neutral">intensidad vs. tope</span>
+          <span class="badge badge-neutral" id="heatTapPill">Toca un día para ver gasto</span>
         </div>
         ${render28DayHeatmap(m.dailySafeCap)}
 
@@ -1477,7 +1542,7 @@ function updateAccountHint() {
   const alertBox = document.getElementById('txCfoAlert');
   if (currentTxType === 'expense' && acc && acc.frozen) {
     alertBox.hidden = false;
-    alertBox.textContent = `❄️ ${acc.name} está CONGELADA. Descongélala en Tarjetas si necesitas usarla.`;
+    alertBox.textContent = `CONGELADA: ${acc.name}. Descongélala en Tarjetas para usarla.`;
   } else if (currentTxType === 'expense' && acc && acc.strategy === 'liquidate') {
     alertBox.hidden = false;
     alertBox.textContent = `${acc.name}: prohibido usar (en cancelación).`;
@@ -1649,7 +1714,7 @@ function baseRefreshTxFormFields(presetData = {}) {
       .join('');
     targetSel.innerHTML = state.accounts
       .filter((a) => a.kind === 'credit' && a.strategy !== 'cancelled')
-      .map((a) => `<option value="${a.id}">${a.name.replace('Tarjeta ', '')} (${formatPEN(a.balance)})</option>`)
+      .map((a) => `<option value="${a.id}">${esc(accountDisplayName(a))} (${formatPEN(a.balance)}${a.usdDebt ? ` + $${a.usdDebt.toFixed(2)}` : ''})</option>`)
       .join('');
     if (presetData.targetAccountId) targetSel.value = presetData.targetAccountId;
     presetsWrap.innerHTML = '';
@@ -1747,11 +1812,13 @@ function bindViewEvents() {
       const id = el.dataset.filterAccount;
       if (currentView === 'transactions') {
         txAccountFilter = txAccountFilter === id ? 'all' : id;
+        saveFilters();
         render();
       } else {
         txAccountFilter = id;
         txChannelFilter = 'all';
         txFilterType = 'all';
+        saveFilters();
         switchView('transactions');
       }
     };
@@ -1762,15 +1829,39 @@ function bindViewEvents() {
       const id = el.dataset.filterChannel;
       if (currentView === 'transactions') {
         txChannelFilter = txChannelFilter === id ? 'all' : id;
+        saveFilters();
         render();
       } else {
         txChannelFilter = id;
         txAccountFilter = 'all';
         txFilterType = 'all';
+        saveFilters();
         switchView('transactions');
       }
     };
   });
+
+  document.querySelectorAll('[data-heat-info]').forEach((cell) => {
+    cell.onclick = () => {
+      const pill = document.getElementById('heatTapPill');
+      if (pill) pill.textContent = cell.dataset.heatInfo;
+      haptic();
+    };
+  });
+
+  document.querySelectorAll('[data-bar-info]').forEach((bar) => {
+    bar.onclick = () => {
+      const pill = document.getElementById('barTapPill');
+      if (pill) pill.textContent = bar.dataset.barInfo;
+      haptic();
+    };
+  });
+
+  const cta = document.getElementById('simRegisterBtn');
+  if (cta) {
+    cta.onclick = () =>
+      openTxModal('expense', { amount: Number(cta.dataset.simRegister) || 0 });
+  }
 
   const qaWallet = document.getElementById('qaWallet');
   if (qaWallet) {
@@ -1807,9 +1898,11 @@ function bindViewEvents() {
   document.querySelectorAll('[data-quick-pay]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = state.accounts.find((a) => a.id === btn.dataset.quickPay);
+      const rate = state.usdRate || USD_RATE_EST;
+      const totalDue = +(card.balance + (card.usdDebt || 0) * rate).toFixed(2);
       openTxModal('payment', {
         targetAccountId: card.id,
-        amount: card.balance,
+        amount: totalDue,
         desc: `Pago ${card.name.replace('Tarjeta ', '')}`
       });
     });
@@ -1828,13 +1921,7 @@ function bindViewEvents() {
   });
 
   document.querySelectorAll('[data-del-tx]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (confirm('¿Eliminar movimiento y revertir saldo?')) {
-        deleteTransaction(state, btn.dataset.delTx, activeUser());
-        showToast('Eliminado');
-        render();
-      }
-    });
+    btn.addEventListener('click', () => handleDeleteTx(btn.dataset.delTx));
   });
 
   document.querySelectorAll('[data-goto]').forEach((btn) => {
@@ -1857,7 +1944,13 @@ function bindViewEvents() {
     if (lbl) lbl.textContent = formatPEN(amt);
     const res = evaluatePurchase(state, 'Simulación', amt);
     const out = document.getElementById('cfoAuditOutput');
-    if (res && out) out.innerHTML = renderAuditVerdict(res);
+    if (res && out) {
+      out.innerHTML = renderAuditVerdict(res);
+      const cta = document.getElementById('simRegisterBtn');
+      if (cta) {
+        cta.onclick = () => openTxModal('expense', { amount: Number(cta.dataset.simRegister) || 0 });
+      }
+    }
   };
   if (simRange) {
     simRange.addEventListener('input', (e) => updateSim(e.target.value));
@@ -1929,6 +2022,7 @@ function bindViewEvents() {
   document.querySelectorAll('[data-filter-type]').forEach((chip) => {
     chip.onclick = () => {
       txFilterType = chip.dataset.filterType;
+      saveFilters();
       render();
     };
   });
@@ -1936,17 +2030,13 @@ function bindViewEvents() {
   const txSearch = document.getElementById('txSearch');
   if (txSearch) {
     txSearch.addEventListener('input', (e) => {
-      const list = getFilteredTransactions(e.target.value);
+      txSearchQuery = e.target.value;
+      saveFilters();
+      const list = getFilteredTransactions(txSearchQuery);
       const container = document.getElementById('txFullList');
       container.innerHTML = renderGroupedTransactions(list);
       container.querySelectorAll('[data-del-tx]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          if (confirm('¿Eliminar movimiento y revertir saldo?')) {
-            deleteTransaction(state, btn.dataset.delTx, activeUser());
-            showToast('Eliminado');
-            render();
-          }
-        });
+        btn.addEventListener('click', () => handleDeleteTx(btn.dataset.delTx));
       });
     });
   }
@@ -2098,6 +2188,11 @@ function renderAuditVerdict(res) {
       </div>
       <p class="kpi-sub" style="margin-top:6px">${res.reason}</p>
       <p class="kpi-sub" style="margin-top:4px">Nuevo tope diario si compras: <strong>${formatPEN(res.newDailyCap)}/día</strong></p>
+      ${
+        res.verdict !== 'RECHAZADO'
+          ? `<button type="button" class="btn btn-sm btn-ink" id="simRegisterBtn" data-sim-register="${res.amount}" style="margin-top:10px">Registrar este gasto</button>`
+          : ''
+      }
     </div>
   `;
 }
@@ -2135,6 +2230,12 @@ document.getElementById('themeToggleBtn').onclick = () => {
   showToast(next === 'light' ? 'Tema Claro' : 'Tema Oscuro');
   if (currentView === 'reports') render();
 };
+
+document.querySelectorAll('.modal-backdrop').forEach((bd) => {
+  bd.addEventListener('click', (e) => {
+    if (e.target === bd) bd.hidden = true;
+  });
+});
 
 document.querySelectorAll('[data-close-modal]').forEach((btn) => {
   btn.addEventListener('click', () => {

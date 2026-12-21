@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#090a0e" id="metaThemeColor" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -54,12 +54,12 @@
       <form id="authForm" class="form-stack" autocomplete="off">
         <div class="plasma-input-wrap" id="authUserBox">
           <span class="plasma-prefix">@</span>
-          <input type="text" id="authUsername" required placeholder="usuario" autocapitalize="none" spellcheck="false" />
+          <input type="text" id="authUsername" required placeholder="usuario" aria-label="Usuario" autocapitalize="none" spellcheck="false" />
         </div>
 
         <div class="plasma-input-wrap" id="authPassBox">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <input type="password" id="authSecret" required placeholder="Clave o PIN" />
+          <input type="password" id="authSecret" required placeholder="Clave o PIN" aria-label="Clave o PIN" />
         </div>
 
         <div id="authFirstHint" class="auth-hint-pill" hidden>
@@ -211,8 +211,8 @@
         </details>
 
         <div class="form-row">
-          <input type="text" id="txDesc" placeholder="Concepto opcional (ej. Menú)" maxlength="60" style="min-height:40px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 12px;color:var(--text);font-size:0.86rem" />
-          <select id="txCategory" style="min-height:40px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 10px;color:var(--text);font-size:0.82rem"></select>
+          <input type="text" id="txDesc" placeholder="Concepto opcional (ej. Menú)" aria-label="Concepto del movimiento" maxlength="60" style="min-height:42px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 12px;color:var(--text);font-size:0.86rem" />
+          <select id="txCategory" aria-label="Categoría" style="min-height:42px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 10px;color:var(--text);font-size:0.82rem"></select>
         </div>
         <input type="hidden" id="txAmount" value="0" />
         <input type="hidden" id="txDate" />

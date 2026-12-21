@@ -129,8 +129,10 @@ export function parseWalletMessage(text) {
 
   let counterparty = '';
   if (direction === 'income') {
-    const m = t.match(/^[¡!\s]*([A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.]*(?:\s+[A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.]*){0,2})\s+te\s+/);
-    if (m) counterparty = m[1].trim();
+    const m1 = t.match(/^[¡!\s]*([A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.]*(?:\s+[A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.]*){0,2})\s+te\s+/);
+    const m2 = t.match(/\bde\s+([A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.]*(?:\s+[A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.]*){0,2})/);
+    if (m1) counterparty = m1[1].trim();
+    else if (m2) counterparty = m2[1].trim();
   } else {
     const m = t.match(/\b(?:a|para)\s+([A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.]*(?:\s+[A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñ.]*){0,2})/);
     if (m) counterparty = m[1].trim();

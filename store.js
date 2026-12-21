@@ -311,6 +311,16 @@ export function formatPEN(num) {
   })}`;
 }
 
+function daysUntilDueDay(dueDay, fromDate) {
+  if (!dueDay) return 999;
+  const today = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+  let candidate = new Date(today.getFullYear(), today.getMonth(), dueDay);
+  if (candidate < today) {
+    candidate = new Date(today.getFullYear(), today.getMonth() + 1, dueDay);
+  }
+  return Math.round((candidate - today) / 86400000);
+}
+
 export function getMetrics(state) {
   const rate = state.usdRate || USD_RATE_EST;
   const debits = state.accounts.filter((a) => a.kind === 'debit');
@@ -328,33 +338,37 @@ export function getMetrics(state) {
     0
   );
 
-  const urgentDecDebt = credits
-    .filter((c) => c.id === 'cc-ripley' || c.id === 'cc-amex')
-    .reduce((s, c) => s + c.balance + (c.usdDebt || 0) * rate, 0);
-
-  const janDebt = credits
-    .filter((c) => c.id === 'cc-cmr' || c.id === 'cc-io')
-    .reduce((s, c) => s + c.balance + (c.usdDebt || 0) * rate, 0);
-
-  const ioCard = credits.find((c) => c.id === 'cc-io');
-  const ioMaxAllowed = ioCard ? ioCard.limit * 0.3 : 270;
-  const ioUtilPct = ioCard && ioCard.limit > 0 ? (ioCard.balance / ioCard.limit) * 100 : 0;
-
   const now = new Date();
-  const day = now.getDate();
+  const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const day = todayMid.getDate();
   let daysToPayday = 1;
   if (day < 7) daysToPayday = 7 - day;
   else if (day < 22) daysToPayday = 22 - day;
   else {
-    const nextMonth7 = new Date(now.getFullYear(), now.getMonth() + 1, 7);
-    daysToPayday = Math.max(1, Math.ceil((nextMonth7 - now) / 86400000));
+    const nextMonth7 = new Date(todayMid.getFullYear(), todayMid.getMonth() + 1, 7);
+    daysToPayday = Math.max(1, Math.round((nextMonth7 - todayMid) / 86400000));
   }
+
+  // Dynamic urgent debt: any non-cancelled credit card with debt due within the current pay cycle (<= daysToPayday + 2)
+  const urgentDecDebt = credits
+    .filter((c) => {
+      if (c.strategy === 'cancelled') return false;
+      const debt = c.balance + (c.usdDebt || 0) * rate;
+      if (debt <= 0) return false;
+      return daysUntilDueDay(c.dueDay, todayMid) <= Math.max(7, daysToPayday + 2);
+    })
+    .reduce((s, c) => s + c.balance + (c.usdDebt || 0) * rate, 0);
+
+  const janDebt = Math.max(0, totalDebtPEN - urgentDecDebt);
+
+  const ioCard = credits.find((c) => c.id === 'cc-io') || credits.find((c) => c.strategy === 'active');
+  const ioMaxAllowed = ioCard ? ioCard.limit * 0.3 : 270;
+  const ioUtilPct = ioCard && ioCard.limit > 0 ? (ioCard.balance / ioCard.limit) * 100 : 0;
 
   const fixedReserve = Number(state.fixedCommitmentsRemaining) || 0;
   const freeCashAfterUrgent = Math.max(0, mainLiquid - urgentDecDebt - fixedReserve);
   const dailySafeCap = freeCashAfterUrgent / Math.max(1, daysToPayday);
 
-  // Estimated monthly interest+insurance saved by cancelling Ripley, AMEX, CMR (~7% avg monthly revolving/desgravamen)
   const cancelledCards = credits.filter((c) => c.strategy === 'cancelled').length;
   const liquidationRemaining = credits.filter((c) => c.strategy === 'liquidate').length;
 
@@ -381,33 +395,37 @@ export function getMetrics(state) {
 
 export function getCfoBriefing(state) {
   const m = getMetrics(state);
-  const ripley = state.accounts.find((a) => a.id === 'cc-ripley');
-  const amex = state.accounts.find((a) => a.id === 'cc-amex');
-  const cmr = state.accounts.find((a) => a.id === 'cc-cmr');
+  const rate = state.usdRate || USD_RATE_EST;
+  const liquidateCards = state.accounts.filter(
+    (a) => a.kind === 'credit' && a.strategy === 'liquidate' && (a.balance > 0 || (a.usdDebt || 0) > 0)
+  );
 
-  if ((ripley && ripley.balance > 0) || (amex && amex.balance > 0)) {
+  if (m.urgentDecDebt > 0 && liquidateCards.length > 0) {
+    const names = liquidateCards.map((c) => c.name.replace('Tarjeta ', '')).slice(0, 3).join(', ');
     return {
       level: 'danger',
-      title: 'PRIORIDAD CRÍTICA: Liquidar Ripley y AMEX (Vencen 20 y 21 Dic)',
-      detail: `Tienes ${formatPEN(m.mainLiquid)} en débito. Ejecuta ambos pagos (${formatPEN(m.urgentDecDebt)}) hoy mismo, llama para pedir liquidación final y exige tu Constancia de No Adeudo.`
+      title: `PRIORIDAD: Liquidar ${names}`,
+      detail: `Tienes ${formatPEN(m.mainLiquid)} en liquidez. Cubre ${formatPEN(m.urgentDecDebt)} próximos a vencer y solicita Constancia de No Adeudo.`
     };
   }
-  if (cmr && cmr.balance > 0) {
+  if (liquidateCards.length > 0) {
+    const rem = liquidateCards.reduce((s, c) => s + c.balance + (c.usdDebt || 0) * rate, 0);
     return {
       level: 'warn',
-      title: 'FASE 2 EN CURSO: Proteger Caja hasta el 07 de Enero',
-      detail: `Ripley y AMEX cubiertas. Tu tope diario seguro es ${formatPEN(m.dailySafeCap)}/día. El 07/01 con tu 65% (S/ 1,170) liquidas CMR (${formatPEN(cmr.balance)}) e iO.`
+      title: 'FASE 2: Proteger Caja y Liquidar Pendientes',
+      detail: `Tope diario seguro: ${formatPEN(m.dailySafeCap)}/día. Pendiente en tarjetas por cancelar: ${formatPEN(rem)}.`
     };
   }
   return {
     level: 'accent',
-    title: 'TESORERÍA SANEADA: Modo Crecimiento & Fondo de Emergencia',
-    detail: `Deudas de liquidación en cero. Mantén iO bajo ${formatPEN(m.ioMaxAllowed)} (30%) y acelera tu Fondo de Emergencia (${formatPEN(m.emergencyFund)} / ${formatPEN(state.emergencyGoal)}).`
+    title: 'TESORERÍA SANEADA: Crecimiento & Emergencia',
+    detail: `Deudas de liquidación en cero. Mantén tu tarjeta activa bajo ${formatPEN(m.ioMaxAllowed)} (30%) y acelera tu Fondo de Emergencia.`
   };
 }
 
 export function applyTransaction(state, tx, username = 'pcavero') {
   const amount = Number(tx.amount);
+  const rate = state.usdRate || USD_RATE_EST;
   const newTx = {
     ...tx,
     id: tx.id || `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -420,18 +438,29 @@ export function applyTransaction(state, tx, username = 'pcavero') {
       acc.balance = +(acc.balance + amount).toFixed(2);
     } else if (newTx.type === 'expense') {
       if (acc.kind === 'debit') {
-        acc.balance = +Math.max(0, acc.balance - amount).toFixed(2);
+        const nextBal = Math.max(0, +(acc.balance - amount).toFixed(2));
+        newTx._appliedDelta = +(acc.balance - nextBal).toFixed(2);
+        acc.balance = nextBal;
       } else {
         acc.balance = +(acc.balance + amount).toFixed(2);
       }
     } else if (newTx.type === 'payment') {
-      acc.balance = +Math.max(0, acc.balance - amount).toFixed(2);
+      const nextDebit = Math.max(0, +(acc.balance - amount).toFixed(2));
+      newTx._appliedDelta = +(acc.balance - nextDebit).toFixed(2);
+      acc.balance = nextDebit;
       const target = state.accounts.find((a) => a.id === newTx.targetAccountId);
       if (target) {
-        target.balance = +Math.max(0, target.balance - amount).toFixed(2);
+        const penPaid = Math.min(target.balance, amount);
+        target.balance = +(target.balance - penPaid).toFixed(2);
+        newTx._paidPen = +penPaid.toFixed(2);
+        const remainderPen = +(amount - penPaid).toFixed(2);
+        if (remainderPen > 0 && (target.usdDebt || 0) > 0) {
+          const usdPaid = Math.min(target.usdDebt, +(remainderPen / rate).toFixed(2));
+          target.usdDebt = +(target.usdDebt - usdPaid).toFixed(2);
+          newTx._paidUsd = +usdPaid.toFixed(2);
+        }
       }
     } else if (newTx.type === 'transfer') {
-      // Movimiento entre cuentas propias: no es ingreso ni gasto.
       acc.balance = +(acc.balance - amount).toFixed(2);
       const target = state.accounts.find((a) => a.id === newTx.targetAccountId);
       if (target) target.balance = +(target.balance + amount).toFixed(2);
@@ -445,7 +474,7 @@ export function applyTransaction(state, tx, username = 'pcavero') {
 
 export function deleteTransaction(state, txId, username = 'pcavero') {
   const idx = state.transactions.findIndex((t) => t.id === txId);
-  if (idx === -1) return;
+  if (idx === -1) return null;
   const tx = state.transactions[idx];
   const amount = Number(tx.amount);
   const acc = state.accounts.find((a) => a.id === tx.accountId);
@@ -454,21 +483,33 @@ export function deleteTransaction(state, txId, username = 'pcavero') {
     if (tx.type === 'income') {
       acc.balance = +Math.max(0, acc.balance - amount).toFixed(2);
     } else if (tx.type === 'expense') {
-      if (acc.kind === 'debit') acc.balance = +(acc.balance + amount).toFixed(2);
-      else acc.balance = +Math.max(0, acc.balance - amount).toFixed(2);
+      if (acc.kind === 'debit') {
+        const delta = tx._appliedDelta !== undefined ? tx._appliedDelta : amount;
+        acc.balance = +(acc.balance + delta).toFixed(2);
+      } else {
+        acc.balance = +Math.max(0, acc.balance - amount).toFixed(2);
+      }
     } else if (tx.type === 'payment') {
-      acc.balance = +(acc.balance + amount).toFixed(2);
+      const delta = tx._appliedDelta !== undefined ? tx._appliedDelta : amount;
+      acc.balance = +(acc.balance + delta).toFixed(2);
       const target = state.accounts.find((a) => a.id === tx.targetAccountId);
-      if (target) target.balance = +(target.balance + amount).toFixed(2);
+      if (target) {
+        const paidPen = tx._paidPen !== undefined ? tx._paidPen : amount;
+        target.balance = +(target.balance + paidPen).toFixed(2);
+        if (tx._paidUsd) {
+          target.usdDebt = +((target.usdDebt || 0) + tx._paidUsd).toFixed(2);
+        }
+      }
     } else if (tx.type === 'transfer') {
       acc.balance = +(acc.balance + amount).toFixed(2);
       const target = state.accounts.find((a) => a.id === tx.targetAccountId);
-      if (target) target.balance = +(target.balance - amount).toFixed(2);
+      if (target) target.balance = +Math.max(0, target.balance - amount).toFixed(2);
     }
   }
 
   state.transactions.splice(idx, 1);
   saveState(state, username);
+  return { tx, index: idx };
 }
 
 export function evaluatePurchase(state, itemName, amount) {
