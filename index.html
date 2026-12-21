@@ -177,6 +177,7 @@
         <div class="segmented" id="txTypeTabs">
           <button type="button" class="seg-btn active" data-type="expense">Gasto</button>
           <button type="button" class="seg-btn" data-type="income">Ingreso</button>
+          <button type="button" class="seg-btn" data-type="transfer">Mover</button>
           <button type="button" class="seg-btn" data-type="payment">Pago TC</button>
         </div>
 
@@ -189,11 +190,25 @@
         </div>
 
         <div class="amount-box" id="txTargetWrap" hidden style="padding:10px 14px">
-          <span class="amount-sub" style="font-weight:600;color:var(--text)">Tarjeta destino</span>
+          <span class="amount-sub" id="txTargetLabel" style="font-weight:600;color:var(--text)">Tarjeta destino</span>
           <select id="txTargetAccount" class="account-inline-select" aria-label="Tarjeta destino"></select>
         </div>
 
+        <div class="channel-row" id="txChannels" role="group" aria-label="Canal de pago"></div>
+
+        <div class="plasma-input-wrap" id="txCounterpartyWrap" hidden style="min-height:44px">
+          <span class="plasma-prefix" id="txCounterpartyPrefix">Para</span>
+          <input type="text" id="txCounterparty" placeholder="Nombre del contacto (opcional)" maxlength="40" style="min-height:42px" />
+        </div>
+        <div class="quick-presets" id="txContacts" hidden></div>
+
         <div class="quick-presets" id="txPresets"></div>
+
+        <details class="apple-disclosure" id="txPasteWrap">
+          <summary>Pegar notificación de Yape o Plin</summary>
+          <textarea id="txPasteText" class="paste-area" rows="2" placeholder="Ej. Juan Pérez te yapeó S/ 20.00"></textarea>
+          <button type="button" class="btn btn-sm btn-ghost" id="txPasteParseBtn" style="margin-top:6px">Detectar monto y contacto</button>
+        </details>
 
         <div class="form-row">
           <input type="text" id="txDesc" placeholder="Concepto opcional (ej. Menú)" maxlength="60" style="min-height:40px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 12px;color:var(--text);font-size:0.86rem" />
@@ -259,6 +274,28 @@
           <label class="field" id="cardLimitWrap">
             <span>Línea (S/)</span>
             <input type="number" step="0.01" min="0" id="cardLimit" value="0" inputmode="decimal" />
+          </label>
+        </div>
+        <div class="form-row" id="cardBankExtras">
+          <label class="field">
+            <span>Banco</span>
+            <select id="cardBank">
+              <option value="">Sin banco</option>
+              <option value="scotiabank">Scotiabank</option>
+              <option value="interbank">Interbank</option>
+              <option value="bcp">BCP</option>
+              <option value="bbva">BBVA</option>
+              <option value="nacion">Banco de la Nación</option>
+              <option value="otro">Otro banco</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Billetera</span>
+            <select id="cardWallet">
+              <option value="">Ninguna</option>
+              <option value="yape">Yape</option>
+              <option value="plin">Plin</option>
+            </select>
           </label>
         </div>
         <div class="form-row" id="cardCreditExtras">

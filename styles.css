@@ -1460,3 +1460,142 @@ details.apple-disclosure summary {
   .modal-sheet { border-radius: 28px; padding: 20px; }
   .toast { bottom: 24px; }
 }
+
+/* ---------- PERU: BANCOS, YAPE & PLIN (v7) ---------- */
+
+/* Los display: flex/grid de los componentes anulaban el atributo hidden. */
+[hidden] { display: none !important; }
+
+.segmented {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+}
+
+.acc-pill.is-selected {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.channel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.channel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+}
+.channel-chip::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ch, var(--text-muted));
+}
+.channel-chip.active {
+  background: var(--ch, var(--ink));
+  color: #ffffff;
+}
+.channel-chip.active::before { background: #ffffff; }
+
+.ch-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--ch, var(--text-muted));
+  vertical-align: middle;
+}
+
+.paste-area {
+  width: 100%;
+  margin-top: 8px;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+  resize: none;
+}
+
+.wallets-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.wallet-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  color: var(--text);
+  cursor: pointer;
+  box-shadow: var(--shadow-soft);
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.wallet-row:active { transform: scale(0.98); }
+
+.wallet-orb {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-weight: 800;
+  box-shadow:
+    inset 0 3px 5px rgba(255, 255, 255, 0.55),
+    inset 0 -4px 7px rgba(0, 0, 0, 0.28),
+    0 6px 14px rgba(0, 0, 0, 0.16);
+}
+
+.wallet-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.wallet-name { font-weight: 700; font-size: 0.92rem; }
+.wallet-name small {
+  font-weight: 500;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  margin-left: 4px;
+}
+.wallet-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-muted);
+  margin: 6px 0 4px;
+  gap: 2px;
+}
+.wallet-bar span { display: block; height: 100%; }
+.wallet-nums {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 900px) {
+  .wallets-grid { grid-template-columns: 1fr 1fr; }
+}

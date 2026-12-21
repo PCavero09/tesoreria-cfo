@@ -1,3 +1,5 @@
+import { isOperating } from './peru.js';
+
 const LEGACY_STORAGE_KEY = 'cfo_tesoreria_pro_v1';
 
 function vaultKey(username = 'pcavero') {
@@ -25,13 +27,16 @@ export const CATEGORIES = {
     'Gratificación / Bono',
     'Otros Ingresos'
   ],
-  payment: ['Pago Tarjeta de Crédito', 'Liquidación / Cancelación']
+  payment: ['Pago Tarjeta de Crédito', 'Liquidación / Cancelación'],
+  transfer: ['Movimiento entre cuentas']
 };
 
 export function createInitialState() {
   return {
-    version: 4,
+    version: 7,
+    peruV7: true,
     theme: 'light',
+    hideBalance: false,
     updatedAt: new Date().toISOString(),
     usdRate: USD_RATE_EST,
     emergencyGoal: 1000,
@@ -39,9 +44,40 @@ export function createInitialState() {
     accounts: [
       {
         id: 'debit-main',
-        name: 'Débito Principal (Sueldo + Grati)',
+        name: 'Scotiabank · Cuenta Sueldo',
         kind: 'debit',
+        bank: 'scotiabank',
+        wallet: 'plin',
+        subtype: 'Cuenta Sueldo',
         balance: 1812.08,
+        limit: 0,
+        dueDay: null,
+        dueDate: null,
+        usdDebt: 0,
+        strategy: 'active'
+      },
+      {
+        id: 'bank-interbank',
+        name: 'Interbank · Débito',
+        kind: 'debit',
+        bank: 'interbank',
+        wallet: 'plin',
+        subtype: 'Débito',
+        balance: 0,
+        limit: 0,
+        dueDay: null,
+        dueDate: null,
+        usdDebt: 0,
+        strategy: 'active'
+      },
+      {
+        id: 'bank-bcp',
+        name: 'BCP · Débito',
+        kind: 'debit',
+        bank: 'bcp',
+        wallet: 'yape',
+        subtype: 'Débito',
+        balance: 0,
         limit: 0,
         dueDay: null,
         dueDate: null,
@@ -124,7 +160,9 @@ export function createInitialState() {
         desc: 'Saldo inicial (Gratificación + Débito)',
         accountId: 'debit-main',
         targetAccountId: null,
-        category: 'Gratificación / Bono'
+        category: 'Gratificación / Bono',
+        channel: 'deposit',
+        counterparty: ''
       }
     ],
     syncConfig: {
@@ -138,7 +176,8 @@ export function createInitialState() {
 export function createBlankUserState(displayName = 'Usuario', initialBalance = 0) {
   const bal = Number(initialBalance) || 0;
   return {
-    version: 5,
+    version: 7,
+    peruV7: true,
     theme: 'dark',
     hideBalance: false,
     updatedAt: new Date().toISOString(),
@@ -220,10 +259,40 @@ export function loadState(username = 'pcavero', userMeta = null) {
     }
     if (!parsed.theme) parsed.theme = 'dark';
     if (parsed.hideBalance === undefined) parsed.hideBalance = false;
+    migratePeruAccounts(parsed, username);
     return parsed;
   } catch {
     return username === 'pcavero' ? createInitialState() : createBlankUserState();
   }
+}
+
+// Migración v7 (solo @pcavero): convierte la cuenta débito existente en Scotiabank
+// y agrega Interbank y BCP. El saldo existente se conserva en Scotiabank; el usuario
+// puede repartirlo con "Mover" para dejar trazabilidad.
+export function migratePeruAccounts(state, username) {
+  if (state.peruV7) return state;
+  state.peruV7 = true;
+  state.version = 7;
+  if (username !== 'pcavero') return state;
+
+  const main = state.accounts.find((a) => a.id === 'debit-main');
+  if (main) {
+    main.name = 'Scotiabank · Cuenta Sueldo';
+    main.bank = 'scotiabank';
+    main.wallet = 'plin';
+    main.subtype = 'Cuenta Sueldo';
+  }
+  const base = { kind: 'debit', balance: 0, limit: 0, dueDay: null, dueDate: null, usdDebt: 0, strategy: 'active' };
+  const extra = [];
+  if (!state.accounts.some((a) => a.id === 'bank-interbank')) {
+    extra.push({ ...base, id: 'bank-interbank', name: 'Interbank · Débito', bank: 'interbank', wallet: 'plin', subtype: 'Débito' });
+  }
+  if (!state.accounts.some((a) => a.id === 'bank-bcp')) {
+    extra.push({ ...base, id: 'bank-bcp', name: 'BCP · Débito', bank: 'bcp', wallet: 'yape', subtype: 'Débito' });
+  }
+  const mainIdx = state.accounts.findIndex((a) => a.id === 'debit-main');
+  state.accounts.splice(mainIdx >= 0 ? mainIdx + 1 : 0, 0, ...extra);
+  return state;
 }
 
 export function saveState(state, username = 'pcavero') {
@@ -247,7 +316,9 @@ export function getMetrics(state) {
   const debits = state.accounts.filter((a) => a.kind === 'debit');
   const credits = state.accounts.filter((a) => a.kind === 'credit');
 
-  const mainLiquid = state.accounts.find((a) => a.id === 'debit-main')?.balance || 0;
+  const mainLiquid = state.accounts
+    .filter(isOperating)
+    .reduce((s, a) => s + (Number(a.balance) || 0), 0);
   const emergencyFund = state.accounts.find((a) => a.id === 'debit-emergency')?.balance || 0;
   const tipsFund = state.accounts.find((a) => a.id === 'debit-tips')?.balance || 0;
   const totalDebit = debits.reduce((s, a) => s + a.balance, 0);
@@ -359,6 +430,11 @@ export function applyTransaction(state, tx, username = 'pcavero') {
       if (target) {
         target.balance = +Math.max(0, target.balance - amount).toFixed(2);
       }
+    } else if (newTx.type === 'transfer') {
+      // Movimiento entre cuentas propias: no es ingreso ni gasto.
+      acc.balance = +(acc.balance - amount).toFixed(2);
+      const target = state.accounts.find((a) => a.id === newTx.targetAccountId);
+      if (target) target.balance = +(target.balance + amount).toFixed(2);
     }
   }
 
@@ -384,6 +460,10 @@ export function deleteTransaction(state, txId, username = 'pcavero') {
       acc.balance = +(acc.balance + amount).toFixed(2);
       const target = state.accounts.find((a) => a.id === tx.targetAccountId);
       if (target) target.balance = +(target.balance + amount).toFixed(2);
+    } else if (tx.type === 'transfer') {
+      acc.balance = +(acc.balance + amount).toFixed(2);
+      const target = state.accounts.find((a) => a.id === tx.targetAccountId);
+      if (target) target.balance = +(target.balance - amount).toFixed(2);
     }
   }
 

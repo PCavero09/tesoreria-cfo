@@ -11,6 +11,19 @@ import {
 } from './auth.js';
 
 import {
+  BANKS,
+  CHANNELS,
+  WALLETS,
+  accountDisplayName,
+  bankMeta,
+  channelOptionsFor,
+  getFrequentContacts,
+  getWalletStats,
+  isOperating,
+  parseWalletMessage
+} from './peru.js';
+
+import {
   CATEGORIES,
   USD_RATE_EST,
   applyTransaction,
@@ -32,6 +45,9 @@ let currentView = 'dashboard';
 let currentTxType = 'expense';
 let txFilterType = 'all';
 let numpadRaw = '';
+let txAccountFilter = 'all';
+let txChannelFilter = 'all';
+let txChannel = null;
 
 const VIEW_TITLES = {
   dashboard: 'Mi Billetera',
@@ -576,6 +592,136 @@ function render28DayHeatmap(dailyCap) {
   return `<div class="heatmap-grid">${cells.join('')}</div>`;
 }
 
+// ---------- PERU: BANCOS, YAPE & PLIN ----------
+
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function bankDot(acc) {
+  const b = bankMeta(acc);
+  const color = b ? b.color : '#64748B';
+  const label = b ? b.short : '··';
+  return `<span class="acc-pill-dot" style="background:${color};background:radial-gradient(circle at 30% 28%, color-mix(in srgb, ${color} 55%, #fff), ${color})">${label}</span>`;
+}
+
+function bankStyle(acc) {
+  const b = bankMeta(acc);
+  if (!b) return '';
+  return `background:${b.color};background:linear-gradient(135deg, ${b.color} 0%, color-mix(in srgb, ${b.color} 45%, #000) 100%);`;
+}
+
+function debitPillLabel(acc) {
+  const b = bankMeta(acc);
+  if (!b) return 'Bóveda · PEN';
+  return acc.wallet && WALLETS[acc.wallet] ? `${b.name} · ${WALLETS[acc.wallet].name}` : b.name;
+}
+
+function channelPill(tx) {
+  if (tx.channel !== 'yape' && tx.channel !== 'plin') return '';
+  const c = CHANNELS[tx.channel];
+  return `<span class="ch-pill" style="--ch:${c.color}">${c.label}</span>`;
+}
+
+function renderBankPills(maskClass) {
+  return state.accounts
+    .filter(isOperating)
+    .map((a) => {
+      const b = bankMeta(a);
+      const w = a.wallet && WALLETS[a.wallet] ? ` · ${WALLETS[a.wallet].name}` : '';
+      return `
+        <button class="acc-pill ${txAccountFilter === a.id ? 'is-selected' : ''}" data-filter-account="${a.id}" aria-label="Ver movimientos de ${esc(accountDisplayName(a))}">
+          ${bankDot(a)}
+          <span class="acc-pill-meta">
+            <span class="acc-pill-label">${esc(b ? b.name : accountDisplayName(a))}${w}</span>
+            <span class="acc-pill-val ${maskClass}">${formatPEN(a.balance)}</span>
+          </span>
+        </button>`;
+    })
+    .join('');
+}
+
+function renderWalletsCard() {
+  const stats = getWalletStats(state);
+  const totalCount = stats.yape.count + stats.plin.count;
+  const mask = state.hideBalance ? 'balance-masked' : '';
+  const rows = ['yape', 'plin']
+    .map((k) => {
+      const s = stats[k];
+      const owners = state.accounts
+        .filter((a) => a.wallet === k && isOperating(a))
+        .map((a) => (bankMeta(a) ? bankMeta(a).name : accountDisplayName(a)));
+      const total = s.sent + s.received;
+      const recvPct = total > 0 ? (s.received / total) * 100 : 0;
+      const bar =
+        total > 0
+          ? `<span style="width:${recvPct}%;background:var(--accent)"></span><span style="flex:1;background:var(--danger)"></span>`
+          : '';
+      return `
+        <button type="button" class="wallet-row" data-filter-channel="${k}" aria-label="Ver movimientos de ${WALLETS[k].name}">
+          <span class="wallet-orb" style="background:${WALLETS[k].color};background:radial-gradient(circle at 30% 28%, color-mix(in srgb, ${WALLETS[k].color} 55%, #fff), ${WALLETS[k].color})">${WALLETS[k].name[0]}</span>
+          <span class="wallet-main">
+            <span class="wallet-name">${WALLETS[k].name}<small>${esc(owners.join(' · ') || 'Sin cuenta vinculada')}</small></span>
+            <span class="wallet-bar">${bar}</span>
+            <span class="wallet-nums ${mask}">
+              <span class="text-accent">+${formatPEN(s.received)}</span>
+              <span class="text-danger">-${formatPEN(s.sent)}</span>
+            </span>
+          </span>
+        </button>`;
+    })
+    .join('');
+
+  return `
+    <section class="card">
+      <div class="card-header">
+        <h3 class="card-title">Yape & Plin · este mes</h3>
+        <span class="badge badge-neutral">${totalCount} mov.</span>
+      </div>
+      <div class="wallets-grid">${rows}</div>
+      ${
+        totalCount === 0
+          ? `<p class="kpi-sub" style="margin-top:10px">Registra tus Yapes y Plins con el botón Yape · Plin o pega la notificación.</p>`
+          : ''
+      }
+    </section>`;
+}
+
+function getScopedTransactions() {
+  return state.transactions.filter((t) => {
+    const accOk =
+      txAccountFilter === 'all' ||
+      t.accountId === txAccountFilter ||
+      t.targetAccountId === txAccountFilter;
+    const chOk = txChannelFilter === 'all' || t.channel === txChannelFilter;
+    return accOk && chOk;
+  });
+}
+
+function renderMovementFilters() {
+  const banks = state.accounts.filter(isOperating);
+  const channels = ['yape', 'plin', 'card', 'cash', 'transfer', 'deposit'];
+  return `
+    <div class="filter-bar">
+      <button class="chip ${txAccountFilter === 'all' ? 'active' : ''}" data-filter-account="all">Todas las cuentas</button>
+      ${banks
+        .map(
+          (a) =>
+            `<button class="chip ${txAccountFilter === a.id ? 'active' : ''}" data-filter-account="${a.id}">${esc(bankMeta(a) ? bankMeta(a).name : accountDisplayName(a))}</button>`
+        )
+        .join('')}
+    </div>
+    <div class="filter-bar">
+      <button class="chip ${txChannelFilter === 'all' ? 'active' : ''}" data-filter-channel="all">Todos los canales</button>
+      ${channels
+        .map(
+          (c) =>
+            `<button class="chip channel-chip ${txChannelFilter === c ? 'active' : ''}" style="--ch:${CHANNELS[c].color}" data-filter-channel="${c}">${CHANNELS[c].label}</button>`
+        )
+        .join('')}
+    </div>`;
+}
+
 // ---------- VIEW 1: INICIO (PLASMA WALLET) ----------
 
 function renderDashboard() {
@@ -590,13 +736,7 @@ function renderDashboard() {
 
   return `
     <div class="account-pills-row">
-      <button class="acc-pill" data-goto="cards">
-        <span class="acc-pill-dot" style="background:radial-gradient(circle at 30% 28%, #4ade80, #15803d)">S/</span>
-        <span class="acc-pill-meta">
-          <span class="acc-pill-label">PEN · Débito</span>
-          <span class="acc-pill-val ${maskClass}">${formatPEN(m.mainLiquid)}</span>
-        </span>
-      </button>
+      ${renderBankPills(maskClass)}
       <button class="acc-pill" data-goto="cards">
         <span class="acc-pill-dot" style="background:radial-gradient(circle at 30% 28%, #f87171, #b91c1c)">TC</span>
         <span class="acc-pill-meta">
@@ -637,19 +777,21 @@ function renderDashboard() {
         ${SVG.plus}
         <span>Registrar</span>
       </button>
-      <button class="qa-tile" id="qaPayCard">
+      <button class="qa-tile" id="qaWallet">
         ${SVG.send}
+        <span>Yape · Plin</span>
+      </button>
+      <button class="qa-tile" id="qaMove">
+        ${SVG.swap}
+        <span>Mover</span>
+      </button>
+      <button class="qa-tile" id="qaPayCard">
+        ${SVG.card}
         <span>Pagar TC</span>
       </button>
-      <button class="qa-tile" id="qaAddIncome">
-        ${SVG.swap}
-        <span>Cobré</span>
-      </button>
-      <button class="qa-tile" data-goto="cfo">
-        ${SVG.dots}
-        <span>Auditar</span>
-      </button>
     </section>
+
+    ${renderWalletsCard()}
 
     <section class="card">
       ${renderBulletGraph({
@@ -735,17 +877,28 @@ function renderTxRow(tx) {
   const target = tx.targetAccountId ? state.accounts.find((a) => a.id === tx.targetAccountId) : null;
   const isIncome = tx.type === 'income';
   const isPay = tx.type === 'payment';
-  const icon = isIncome ? SVG.income : isPay ? SVG.card : SVG.expense;
-  const colorClass = isIncome ? 'text-accent' : isPay ? 'text-primary' : 'text-danger';
-  const sign = isIncome ? '+' : '-';
+  const isTransfer = tx.type === 'transfer';
+  const incomingView =
+    isTransfer && txAccountFilter !== 'all' && tx.targetAccountId === txAccountFilter;
+  const icon = isTransfer ? SVG.swap : isIncome ? SVG.income : isPay ? SVG.card : SVG.expense;
+  const colorClass = isTransfer
+    ? incomingView
+      ? 'text-accent'
+      : 'text-primary'
+    : isIncome
+    ? 'text-accent'
+    : isPay
+    ? 'text-primary'
+    : 'text-danger';
+  const sign = isTransfer ? (incomingView ? '+' : '') : isIncome ? '+' : '-';
 
   return `
     <div class="tx-row">
       <div class="tx-left">
         <div class="tx-icon" style="background:var(--surface-muted);color:var(--text)">${icon}</div>
         <div class="tx-meta">
-          <div class="tx-desc">${tx.desc}</div>
-          <div class="tx-sub">${tx.category} · ${acc ? acc.name.replace('Tarjeta ', '').replace(' (Sueldo + Grati)', '') : ''}${target ? ` → ${target.name.replace('Tarjeta ', '')}` : ''}</div>
+          <div class="tx-desc">${esc(tx.desc)}${channelPill(tx)}</div>
+          <div class="tx-sub">${tx.counterparty ? `${esc(tx.counterparty)} · ` : ''}${tx.category} · ${acc ? acc.name.replace('Tarjeta ', '').replace(' (Sueldo + Grati)', '') : ''}${target ? ` → ${target.name.replace('Tarjeta ', '')}` : ''}</div>
         </div>
       </div>
       <div class="tx-right">
@@ -759,13 +912,19 @@ function renderTxRow(tx) {
 function getFilteredTransactions(searchQuery = '') {
   return state.transactions.filter((t) => {
     const typeOk = txFilterType === 'all' || t.type === txFilterType;
+    const accOk =
+      txAccountFilter === 'all' ||
+      t.accountId === txAccountFilter ||
+      t.targetAccountId === txAccountFilter;
+    const chOk = txChannelFilter === 'all' || t.channel === txChannelFilter;
     const q = searchQuery.toLowerCase();
     const qOk =
       !q ||
       t.desc.toLowerCase().includes(q) ||
       t.category.toLowerCase().includes(q) ||
+      (t.counterparty || '').toLowerCase().includes(q) ||
       t.date.includes(q);
-    return typeOk && qOk;
+    return typeOk && accOk && chOk && qOk;
   });
 }
 
@@ -782,7 +941,7 @@ function renderGroupedTransactions(list) {
     .sort((a, b) => b[0].localeCompare(a[0]))
     .map(([date, items]) => {
       const dayNet = items.reduce(
-        (s, t) => (t.type === 'income' ? s + t.amount : s - t.amount),
+        (s, t) => (t.type === 'transfer' ? s : t.type === 'income' ? s + t.amount : s - t.amount),
         0
       );
       const label = date === today ? `Hoy · ${date}` : date;
@@ -800,13 +959,14 @@ function renderGroupedTransactions(list) {
 }
 
 function renderTransactions() {
-  const totalIn = state.transactions
+  const scopedTx = getScopedTransactions();
+  const totalIn = scopedTx
     .filter((t) => t.type === 'income')
     .reduce((s, t) => s + t.amount, 0);
-  const totalOut = state.transactions
+  const totalOut = scopedTx
     .filter((t) => t.type === 'expense')
     .reduce((s, t) => s + t.amount, 0);
-  const totalPay = state.transactions
+  const totalPay = scopedTx
     .filter((t) => t.type === 'payment')
     .reduce((s, t) => s + t.amount, 0);
   const netFlow = totalIn - totalOut - totalPay;
@@ -847,7 +1007,9 @@ function renderTransactions() {
         <button class="chip ${txFilterType === 'income' ? 'active' : ''}" data-filter-type="income">Ingresos</button>
         <button class="chip ${txFilterType === 'expense' ? 'active' : ''}" data-filter-type="expense">Gastos</button>
         <button class="chip ${txFilterType === 'payment' ? 'active' : ''}" data-filter-type="payment">Pagos TC</button>
+        <button class="chip ${txFilterType === 'transfer' ? 'active' : ''}" data-filter-type="transfer">Entre cuentas</button>
       </div>
+      ${renderMovementFilters()}
       <div class="list-stack" id="txFullList">
         ${renderGroupedTransactions(list)}
       </div>
@@ -963,15 +1125,15 @@ function renderCards() {
     </section>
 
     <div class="section-header" style="margin-top:8px">
-      <h3 class="section-title">Cuentas de Débito & Bóvedas</h3>
+      <h3 class="section-title">Mis bancos & bóvedas</h3>
     </div>
     <section class="cards-grid">
       ${debits
         .map(
           (d) => `
-          <div class="bank-visual ${getBrandClass(d)}" style="min-height:146px">
+          <div class="bank-visual ${getBrandClass(d)}" style="min-height:146px;${bankStyle(d)}">
             <div style="display:flex;justify-content:space-between;align-items:center">
-              <span class="bank-glass-pill">Plasma Vault · PEN</span>
+              <span class="bank-glass-pill">${esc(debitPillLabel(d))}</span>
               ${SVG.chip}
             </div>
             <div style="margin:10px 0">
@@ -979,7 +1141,13 @@ function renderCards() {
               <div class="bank-visual-num">${formatPEN(d.balance)}</div>
             </div>
             <div style="display:flex;gap:8px">
-              <button class="bank-btn ghost" data-edit-card="${d.id}">Ajustar saldo</button>
+              <button class="bank-btn ghost" data-edit-card="${d.id}">Ajustar</button>
+              ${
+                isOperating(d)
+                  ? `<button class="bank-btn ghost" data-move-from="${d.id}">Mover</button>
+                     <button class="bank-btn ghost" data-filter-account="${d.id}">Movimientos</button>`
+                  : ''
+              }
               ${
                 d.id === 'debit-emergency'
                   ? `<button class="bank-btn" id="quickTransferEF">+ Aportar</button>`
@@ -1263,12 +1431,23 @@ function setNumpadValue(valStr) {
       num > 0 ? `Equivale a ${days.toFixed(2)} días de mozo` : '1 día mozo = S/ 100.00';
   } else if (currentTxType === 'payment') {
     pill.textContent = `1 USD = S/ ${(state.usdRate || USD_RATE_EST).toFixed(2)} · Sin comisión`;
+  } else if (currentTxType === 'transfer') {
+    pill.textContent = 'Movimiento entre tus cuentas';
   } else {
     pill.textContent = 'Regla CFO: 35% día 22 · 65% día 7';
   }
 }
 
+function haptic(ms = 8) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(ms);
+  } catch {
+    // sin soporte de vibración
+  }
+}
+
 function handleNumpadKey(key) {
+  haptic();
   if (key === 'back') {
     setNumpadValue(numpadRaw.slice(0, -1));
     return;
@@ -1318,7 +1497,8 @@ function openTxModal(presetType = 'expense', presetData = {}) {
   const titles = {
     expense: 'Registrar gasto',
     income: 'Registrar ingreso',
-    payment: 'Entre cuentas · Pago TC'
+    payment: 'Entre cuentas · Pago TC',
+    transfer: 'Mover entre mis cuentas'
   };
   document.getElementById('txModalTitle').textContent = titles[currentTxType] || 'Registrar';
 
@@ -1328,11 +1508,132 @@ function openTxModal(presetType = 'expense', presetData = {}) {
 
   document.getElementById('txDate').value = presetData.date || todayISO();
   document.getElementById('txDesc').value = presetData.desc || '';
+  document.getElementById('txCounterparty').value = presetData.counterparty || '';
+  document.getElementById('txPasteText').value = '';
+  document.getElementById('txPasteWrap').open = !!presetData.p2p;
+  txChannel = null;
   setNumpadValue(presetData.amount ? String(presetData.amount) : '');
   refreshTxFormFields(presetData);
 }
 
+function defaultTxDesc() {
+  if (currentTxType === 'payment') return 'Pago tarjeta';
+  if (currentTxType === 'transfer') {
+    const t = state.accounts.find((a) => a.id === document.getElementById('txTargetAccount').value);
+    return t ? `Mover a ${accountDisplayName(t)}` : 'Movimiento entre cuentas';
+  }
+  const cp = document.getElementById('txCounterparty').value.trim();
+  if ((txChannel === 'yape' || txChannel === 'plin') && cp) {
+    const label = CHANNELS[txChannel].label;
+    return currentTxType === 'income' ? `${label} de ${cp}` : `${label} a ${cp}`;
+  }
+  return document.getElementById('txCategory').value || 'Movimiento';
+}
+
+function fillTransferTargets(preferred) {
+  const sourceId = document.getElementById('txAccount').value;
+  const targets = state.accounts.filter((a) => a.kind === 'debit' && a.id !== sourceId);
+  const sel = document.getElementById('txTargetAccount');
+  const current = preferred || sel.value;
+  sel.innerHTML = targets
+    .map((a) => `<option value="${a.id}">${esc(accountDisplayName(a))} (${formatPEN(a.balance)})</option>`)
+    .join('');
+  if (current && targets.some((a) => a.id === current)) sel.value = current;
+}
+
+function renderChannelChips(preferred) {
+  const wrap = document.getElementById('txChannels');
+  const cpWrap = document.getElementById('txCounterpartyWrap');
+  const contactsWrap = document.getElementById('txContacts');
+  const acc = state.accounts.find((a) => a.id === document.getElementById('txAccount').value);
+  const opts = currentTxType === 'payment' ? [] : channelOptionsFor(acc, currentTxType);
+
+  if (preferred && opts.includes(preferred)) txChannel = preferred;
+  else if (!opts.includes(txChannel)) txChannel = opts[0] || null;
+
+  wrap.hidden = opts.length === 0;
+  wrap.innerHTML = opts
+    .map(
+      (c) =>
+        `<button type="button" class="chip channel-chip ${c === txChannel ? 'active' : ''}" data-channel="${c}" style="--ch:${CHANNELS[c].color}">${CHANNELS[c].label}</button>`
+    )
+    .join('');
+
+  const isP2P =
+    (txChannel === 'yape' || txChannel === 'plin') &&
+    (currentTxType === 'expense' || currentTxType === 'income');
+  cpWrap.hidden = !isP2P;
+  document.getElementById('txCounterpartyPrefix').textContent =
+    currentTxType === 'income' ? 'De' : 'Para';
+
+  const contacts = isP2P ? getFrequentContacts(state, 5) : [];
+  contactsWrap.hidden = contacts.length === 0;
+  contactsWrap.innerHTML = contacts
+    .map((c) => `<button type="button" class="chip" data-contact="${esc(c.name)}">${esc(c.name)}</button>`)
+    .join('');
+}
+
+function onTxAccountChange() {
+  if (currentTxType === 'transfer') fillTransferTargets();
+  renderChannelChips();
+  updateAccountHint();
+}
+
+function applyPastedMessage() {
+  const parsed = parseWalletMessage(document.getElementById('txPasteText').value);
+  if (!parsed) {
+    showToast('No encontré un monto. Revisa el texto.');
+    return;
+  }
+  currentTxType = parsed.direction;
+  document.querySelectorAll('#txTypeTabs .seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.type === currentTxType);
+  });
+  document.getElementById('txModalTitle').textContent =
+    currentTxType === 'income' ? 'Registrar ingreso' : 'Registrar gasto';
+  const walletAcc = parsed.channel
+    ? state.accounts.find((a) => isOperating(a) && a.wallet === parsed.channel)
+    : null;
+  refreshTxFormFields({ accountId: walletAcc ? walletAcc.id : undefined, channel: parsed.channel || undefined });
+  setNumpadValue(String(parsed.amount));
+  document.getElementById('txCounterparty').value = parsed.counterparty || '';
+  document.getElementById('txPasteWrap').open = false;
+  haptic(12);
+  showToast(
+    `Detectado: ${formatPEN(parsed.amount)}${parsed.channel ? ` · ${CHANNELS[parsed.channel].label}` : ''}. Revísalo y guarda.`
+  );
+}
+
 function refreshTxFormFields(presetData = {}) {
+  baseRefreshTxFormFields(presetData);
+
+  const accountSel = document.getElementById('txAccount');
+  const targetWrap = document.getElementById('txTargetWrap');
+  const targetLabel = document.getElementById('txTargetLabel');
+  const catSel = document.getElementById('txCategory');
+  const presetsWrap = document.getElementById('txPresets');
+
+  if (currentTxType === 'transfer') {
+    const debits = state.accounts.filter((a) => a.kind === 'debit');
+    const keep = presetData.accountId || accountSel.value;
+    accountSel.innerHTML = debits
+      .map((a) => `<option value="${a.id}">${esc(accountDisplayName(a))}</option>`)
+      .join('');
+    if (keep && debits.some((a) => a.id === keep)) accountSel.value = keep;
+    fillTransferTargets(presetData.targetAccountId);
+    targetWrap.hidden = false;
+    catSel.hidden = true;
+    targetLabel.textContent = 'Hacia';
+    presetsWrap.innerHTML = '';
+  } else if (currentTxType === 'payment') {
+    targetLabel.textContent = 'Tarjeta destino';
+  }
+
+  renderChannelChips(presetData.channel);
+  updateAccountHint();
+}
+
+function baseRefreshTxFormFields(presetData = {}) {
   const accountSel = document.getElementById('txAccount');
   const targetWrap = document.getElementById('txTargetWrap');
   const targetSel = document.getElementById('txTargetAccount');
@@ -1401,6 +1702,8 @@ function openCardModal(cardId = null) {
   document.getElementById('cardDueDay').value = card?.dueDay || 12;
   document.getElementById('cardUsdDebt').value = card?.usdDebt || 0;
   document.getElementById('cardStrategy').value = card?.strategy || 'active';
+  document.getElementById('cardBank').value = card?.bank || '';
+  document.getElementById('cardWallet').value = card?.wallet || '';
   toggleCardFields();
 }
 
@@ -1409,6 +1712,7 @@ function toggleCardFields() {
   document.getElementById('cardLimitWrap').hidden = !isCredit;
   document.getElementById('cardCreditExtras').hidden = !isCredit;
   document.getElementById('cardStatusWrap').hidden = !isCredit;
+  document.getElementById('cardBankExtras').hidden = isCredit;
   document.getElementById('cardBalanceLabel').textContent = isCredit ? 'Deuda (S/)' : 'Saldo (S/)';
 }
 
@@ -1437,6 +1741,53 @@ function bindViewEvents() {
       render();
     };
   }
+
+  document.querySelectorAll('[data-filter-account]').forEach((el) => {
+    el.onclick = () => {
+      const id = el.dataset.filterAccount;
+      if (currentView === 'transactions') {
+        txAccountFilter = txAccountFilter === id ? 'all' : id;
+        render();
+      } else {
+        txAccountFilter = id;
+        txChannelFilter = 'all';
+        txFilterType = 'all';
+        switchView('transactions');
+      }
+    };
+  });
+
+  document.querySelectorAll('[data-filter-channel]').forEach((el) => {
+    el.onclick = () => {
+      const id = el.dataset.filterChannel;
+      if (currentView === 'transactions') {
+        txChannelFilter = txChannelFilter === id ? 'all' : id;
+        render();
+      } else {
+        txChannelFilter = id;
+        txAccountFilter = 'all';
+        txFilterType = 'all';
+        switchView('transactions');
+      }
+    };
+  });
+
+  const qaWallet = document.getElementById('qaWallet');
+  if (qaWallet) {
+    qaWallet.onclick = () => {
+      const w =
+        state.accounts.find((a) => isOperating(a) && a.wallet === 'yape') ||
+        state.accounts.find((a) => isOperating(a) && a.wallet);
+      openTxModal('expense', { accountId: w ? w.id : undefined, p2p: true });
+    };
+  }
+
+  const qaMove = document.getElementById('qaMove');
+  if (qaMove) qaMove.onclick = () => openTxModal('transfer');
+
+  document.querySelectorAll('[data-move-from]').forEach((el) => {
+    el.onclick = () => openTxModal('transfer', { accountId: el.dataset.moveFrom });
+  });
 
   const openUsersFromSettings = document.getElementById('openUsersFromSettings');
   if (openUsersFromSettings) openUsersFromSettings.onclick = () => openUsersModal();
@@ -1840,7 +2191,24 @@ document.getElementById('txPresets').addEventListener('click', (e) => {
   }
 });
 
-document.getElementById('txAccount').addEventListener('change', updateAccountHint);
+document.getElementById('txAccount').addEventListener('change', onTxAccountChange);
+
+document.getElementById('txChannels').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-channel]');
+  if (!btn) return;
+  txChannel = btn.dataset.channel;
+  haptic();
+  renderChannelChips();
+});
+
+document.getElementById('txContacts').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-contact]');
+  if (!btn) return;
+  document.getElementById('txCounterparty').value = btn.dataset.contact;
+  haptic();
+});
+
+document.getElementById('txPasteParseBtn').addEventListener('click', applyPastedMessage);
 
 document.getElementById('txForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1854,23 +2222,44 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
     showToast('Tarjeta congelada: descongélala primero');
     return;
   }
+  if (
+    acc &&
+    acc.kind === 'debit' &&
+    ['expense', 'payment', 'transfer'].includes(currentTxType) &&
+    amount > acc.balance + 0.005
+  ) {
+    showToast(`Saldo insuficiente en ${accountDisplayName(acc)}. Ajusta el saldo o mueve fondos.`);
+    haptic(30);
+    return;
+  }
+  if (currentTxType === 'transfer') {
+    const targetId = document.getElementById('txTargetAccount').value;
+    if (!targetId || targetId === (acc ? acc.id : '')) {
+      showToast('Elige una cuenta de destino distinta');
+      return;
+    }
+  }
+  const isP2P =
+    (txChannel === 'yape' || txChannel === 'plin') &&
+    (currentTxType === 'expense' || currentTxType === 'income');
   const tx = {
     type: currentTxType,
     amount,
     date: document.getElementById('txDate').value || todayISO(),
-    desc:
-      document.getElementById('txDesc').value.trim() ||
-      (currentTxType === 'payment'
-        ? 'Pago tarjeta'
-        : document.getElementById('txCategory').value || 'Movimiento'),
+    desc: document.getElementById('txDesc').value.trim() || defaultTxDesc(),
     accountId: document.getElementById('txAccount').value,
     targetAccountId:
-      currentTxType === 'payment' ? document.getElementById('txTargetAccount').value : null,
+      currentTxType === 'payment' || currentTxType === 'transfer'
+        ? document.getElementById('txTargetAccount').value
+        : null,
     category:
       currentTxType === 'payment'
         ? 'Pago Tarjeta de Crédito'
-        : document.getElementById('txCategory').value
+        : document.getElementById('txCategory').value,
+    channel: currentTxType === 'payment' ? null : txChannel,
+    counterparty: isP2P ? document.getElementById('txCounterparty').value.trim() : ''
   };
+  haptic(12);
   applyTransaction(state, tx, activeUser());
   document.getElementById('txModal').hidden = true;
   showToast('Movimiento guardado');
@@ -1893,7 +2282,9 @@ document.getElementById('cardForm').addEventListener('submit', (e) => {
     dueDate: null,
     usdDebt: isCredit ? Number(document.getElementById('cardUsdDebt').value) : 0,
     strategy: isCredit ? document.getElementById('cardStrategy').value : 'active',
-    frozen: false
+    bank: isCredit ? undefined : document.getElementById('cardBank').value || undefined,
+    wallet: isCredit ? undefined : document.getElementById('cardWallet').value || undefined,
+    frozen: state.accounts.find((a) => a.id === id)?.frozen || false
   };
 
   const idx = state.accounts.findIndex((a) => a.id === data.id);
