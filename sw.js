@@ -1,18 +1,28 @@
-const CACHE_NAME = 'mi-wallet-v15';
+const CACHE_NAME = 'mi-wallet-v16';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
-  './auth.js',
-  './store.js',
-  './peru.js',
+  './styles.css?v=16',
+  './app.js?v=16',
+  './auth.js?v=16',
+  './store.js?v=16',
+  './peru.js?v=16',
   './manifest.json',
   './icon.svg'
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'no-cache' }))
+            .then((res) => (res.ok ? cache.put(url, res) : null))
+            .catch(() => null)
+        )
+      )
+    )
+  );
   self.skipWaiting();
 });
 
@@ -25,11 +35,11 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-first so deployed updates appear immediately while keeping offline fallback
+// Network-first bypassing stale HTTP cache so GitHub Pages deploys reflect immediately
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();

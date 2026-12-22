@@ -10,7 +10,7 @@ import {
   registerUser,
   toggleUserActive,
   updatePassword
-} from './auth.js';
+} from './auth.js?v=16';
 
 import {
   BANKS,
@@ -23,7 +23,7 @@ import {
   getWalletStats,
   isOperating,
   parseWalletMessage
-} from './peru.js';
+} from './peru.js?v=16';
 
 import {
   CATEGORIES,
@@ -46,7 +46,7 @@ import {
   deleteSubscription,
   toggleSubscriptionPaid,
   getSubscriptionsForMonth
-} from './store.js';
+} from './store.js?v=16';
 
 let session = null;
 let state = createInitialState();
@@ -3352,7 +3352,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   navigator.serviceWorker
-    .register('./sw.js')
+    .register('./sw.js', { updateViaCache: 'none' })
     .then((reg) => reg.update().catch(() => {}))
     .catch(() => {});
 }

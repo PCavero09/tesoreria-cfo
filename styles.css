@@ -998,8 +998,9 @@ body {
   align-items: center;
   padding: 5px 14px;
   border-radius: 999px;
-  background: var(--ink);
-  color: var(--ink-inv);
+  background: var(--surface-muted);
+  color: var(--text);
+  border: 1px solid var(--border);
   font-size: 0.72rem;
   font-weight: 600;
 }
@@ -1761,7 +1762,9 @@ details.apple-disclosure summary {
   font-size: 1rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  text-transform: capitalize;
+}
+.month-label::first-letter {
+  text-transform: uppercase;
 }
 .month-arrow {
   width: 38px;
@@ -2283,31 +2286,31 @@ details.apple-disclosure summary {
 }
 .auth-pro-card {
   max-width: 420px;
-  padding: 26px 22px 20px;
+  padding: 22px 20px 18px;
   text-align: left;
 }
 .auth-brand-head {
   text-align: center;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .auth-orbit-sm {
-  width: 104px;
-  height: 104px;
-  margin: 0 auto 10px;
+  width: 88px;
+  height: 88px;
+  margin: 0 auto 8px;
 }
 .auth-orbit-sm .puffy-orb {
-  width: 28px;
-  height: 28px;
-  font-size: 0.72rem;
+  width: 24px;
+  height: 24px;
+  font-size: 0.68rem;
 }
-.auth-orbit-sm .orb-pen { top: -11px; left: 38px; }
-.auth-orbit-sm .orb-usd { bottom: -11px; left: 38px; }
-.auth-orbit-sm .orb-eur { top: 38px; left: -11px; }
-.auth-orbit-sm .orb-usdt { top: 38px; right: -11px; }
+.auth-orbit-sm .orb-pen { top: -10px; left: 32px; }
+.auth-orbit-sm .orb-usd { bottom: -10px; left: 32px; }
+.auth-orbit-sm .orb-eur { top: 32px; left: -10px; }
+.auth-orbit-sm .orb-usdt { top: 32px; right: -10px; }
 .auth-orbit-sm .plasma-core-logo {
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
 }
 
 .auth-mode-tabs {
