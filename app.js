@@ -4,8 +4,10 @@ import {
   ensureUsersInitialized,
   getCurrentSession,
   getUsers,
+  isUsernameAvailable,
   loginUser,
   logoutUser,
+  registerUser,
   toggleUserActive,
   updatePassword
 } from './auth.js';
@@ -173,7 +175,53 @@ function todayISO() {
 
 // ---------- AUTH & PLASMA LOCK GATE ----------
 
+function setAuthMode(mode = 'login') {
+  const isReg = mode === 'register';
+  const loginPane = document.getElementById('authLoginPane');
+  const regPane = document.getElementById('authRegisterPane');
+  const heading = document.getElementById('authHeading');
+  const sub = document.getElementById('authSubtitle');
+  const errLogin = document.getElementById('authErrorMsg');
+  const errReg = document.getElementById('regErrorMsg');
+
+  if (loginPane) loginPane.hidden = isReg;
+  if (regPane) regPane.hidden = !isReg;
+  if (errLogin) errLogin.hidden = true;
+  if (errReg) errReg.hidden = true;
+
+  if (heading) heading.textContent = isReg ? 'Crea tu cuenta' : 'Mi Wallet';
+  if (sub) {
+    sub.textContent = isReg
+      ? 'Empieza a controlar tu dinero en segundos'
+      : 'Tu dinero claro, en un solo lugar';
+  }
+
+  document.querySelectorAll('#authModeTabs [data-auth-mode]').forEach((btn) => {
+    const active = btn.dataset.authMode === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+}
+
+function evalPasswordStrength(secret) {
+  const s = String(secret || '');
+  if (!s) return { level: 0, label: 'Mín. 4 caracteres', cls: '' };
+  if (s.length < 4) return { level: 1, label: 'Muy corta', cls: 'err' };
+  let score = 1;
+  if (s.length >= 6) score++;
+  if (/[a-zA-Z]/.test(s) && /[0-9]/.test(s)) score++;
+  if (s.length >= 8 && (/[^a-zA-Z0-9]/.test(s) || (/[A-Z]/.test(s) && /[a-z]/.test(s)))) score++;
+  const map = {
+    1: { label: 'Básica', cls: 'err' },
+    2: { label: 'Aceptable', cls: '' },
+    3: { label: 'Buena', cls: 'ok' },
+    4: { label: 'Fuerte', cls: 'ok' }
+  };
+  return { level: score, ...map[score] };
+}
+
 function renderAuthScreen() {
+  applyTheme(document.documentElement.getAttribute('data-theme') || 'light', false);
   const users = getUsers();
   const chipsEl = document.getElementById('authUserChips');
   if (chipsEl) {
@@ -201,7 +249,80 @@ function renderAuthScreen() {
   if (hintEl) {
     hintEl.hidden = !(adminObj && adminObj.isDefaultSecret);
   }
+
+  document.querySelectorAll('[data-toggle-pass]').forEach((btn) => {
+    const input = document.getElementById(btn.dataset.togglePass);
+    if (!input) return;
+    btn.innerHTML = input.type === 'password' ? SVG.eye : SVG.eyeOff;
+    btn.onclick = () => {
+      const nextText = input.type === 'password';
+      input.type = nextText ? 'text' : 'password';
+      btn.innerHTML = nextText ? SVG.eyeOff : SVG.eye;
+      input.focus();
+    };
+  });
 }
+
+document.querySelectorAll('#authModeTabs [data-auth-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setAuthMode(btn.dataset.authMode);
+    haptic();
+  });
+});
+
+document.getElementById('authGoRegisterBtn')?.addEventListener('click', () => {
+  setAuthMode('register');
+  document.getElementById('regDisplayName')?.focus();
+});
+
+document.getElementById('authThemeBtn')?.addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme') || 'light';
+  applyTheme(cur === 'light' ? 'dark' : 'light', false);
+});
+
+document.getElementById('regUsername')?.addEventListener('input', (e) => {
+  const st = isUsernameAvailable(e.target.value);
+  const el = document.getElementById('regUserStatus');
+  if (!el) return;
+  if (!e.target.value.trim()) {
+    el.textContent = '';
+    el.className = 'auth-field-hint';
+    return;
+  }
+  el.textContent = st.reason;
+  el.className = `auth-field-hint ${st.available ? 'ok' : 'err'}`;
+});
+
+document.getElementById('regSecret')?.addEventListener('input', (e) => {
+  const res = evalPasswordStrength(e.target.value);
+  const bar = document.getElementById('regStrengthBar');
+  const lbl = document.getElementById('regStrengthLabel');
+  if (bar) bar.dataset.level = String(res.level);
+  if (lbl) {
+    lbl.textContent = res.label;
+    lbl.className = `auth-field-hint ${res.cls}`;
+  }
+  const conf = document.getElementById('regSecretConfirm');
+  if (conf && conf.value) conf.dispatchEvent(new Event('input'));
+});
+
+document.getElementById('regSecretConfirm')?.addEventListener('input', (e) => {
+  const pass = document.getElementById('regSecret')?.value || '';
+  const el = document.getElementById('regConfirmStatus');
+  if (!el) return;
+  if (!e.target.value) {
+    el.textContent = '';
+    el.className = 'auth-field-hint';
+    return;
+  }
+  const match = e.target.value === pass;
+  el.textContent = match ? 'Coincide' : 'No coincide';
+  el.className = `auth-field-hint ${match ? 'ok' : 'err'}`;
+});
+
+document.getElementById('regInitialBalance')?.addEventListener('input', (e) => {
+  e.target.value = sanitizeDecimalInput(e.target.value);
+});
 
 function updateUserIdentityUI() {
   if (!session) return;
@@ -248,22 +369,30 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const uInput = document.getElementById('authUsername').value;
   const sInput = document.getElementById('authSecret').value;
+  const remember = document.getElementById('authRemember')?.checked !== false;
   const submitBtn = document.getElementById('authSubmitBtn');
+  const errEl = document.getElementById('authErrorMsg');
 
-  const res = await loginUser(uInput, sInput, true);
+  if (errEl) errEl.hidden = true;
+  submitBtn.disabled = true;
+  submitBtn.innerHTML = `${SVG.spinner} <span>Verificando...</span>`;
+
+  const res = await loginUser(uInput, sInput, remember);
+  submitBtn.disabled = false;
   if (!res.ok) {
-    // 60fps.design Plasma Button Color Error Animation
     submitBtn.classList.remove('plasma-error');
     void submitBtn.offsetWidth;
     submitBtn.classList.add('plasma-error');
-    submitBtn.textContent = res.error;
-    setTimeout(() => {
-      submitBtn.classList.remove('plasma-error');
-      submitBtn.textContent = 'Entrar';
-    }, 1500);
+    submitBtn.textContent = 'Iniciar sesión';
+    if (errEl) {
+      errEl.textContent = res.error;
+      errEl.hidden = false;
+    }
+    setTimeout(() => submitBtn.classList.remove('plasma-error'), 650);
     return;
   }
 
+  submitBtn.textContent = 'Iniciar sesión';
   document.getElementById('authSecret').value = '';
   session = res.user;
   const userObj = getUsers().find((x) => x.username === session.username);
@@ -272,6 +401,52 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
   appShell.hidden = false;
   updateUserIdentityUI();
   showToast(`Bienvenido, ${session.displayName}`);
+  render();
+});
+
+document.getElementById('registerForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const displayName = document.getElementById('regDisplayName').value.trim();
+  const username = document.getElementById('regUsername').value.trim();
+  const secret = document.getElementById('regSecret').value;
+  const secretConfirm = document.getElementById('regSecretConfirm').value;
+  const initialBalance = Number(sanitizeDecimalInput(document.getElementById('regInitialBalance').value)) || 0;
+  const submitBtn = document.getElementById('regSubmitBtn');
+  const errEl = document.getElementById('regErrorMsg');
+
+  if (errEl) errEl.hidden = true;
+  if (secret !== secretConfirm) {
+    if (errEl) {
+      errEl.textContent = 'Las contraseñas no coinciden.';
+      errEl.hidden = false;
+    }
+    document.getElementById('regSecretConfirm').focus();
+    return;
+  }
+
+  submitBtn.disabled = true;
+  submitBtn.innerHTML = `${SVG.spinner} <span>Creando cuenta...</span>`;
+
+  const res = await registerUser({ username, displayName, secret, initialBalance, remember: true });
+  submitBtn.disabled = false;
+  if (!res.ok) {
+    submitBtn.textContent = 'Crear cuenta y entrar';
+    if (errEl) {
+      errEl.textContent = res.error;
+      errEl.hidden = false;
+    }
+    return;
+  }
+
+  submitBtn.textContent = 'Crear cuenta y entrar';
+  e.target.reset();
+  session = res.user;
+  state = loadState(session.username, res.userObj);
+  authScreen.hidden = true;
+  appShell.hidden = false;
+  setAuthMode('login');
+  updateUserIdentityUI();
+  showToast(`Cuenta creada · Bienvenido, ${session.displayName}`);
   render();
 });
 
@@ -466,6 +641,8 @@ function applyTheme(pref, persist = false) {
 
   const btn = document.getElementById('themeToggleBtn');
   if (btn) btn.innerHTML = resolved === 'light' ? SVG.moon : SVG.sun;
+  const authBtn = document.getElementById('authThemeBtn');
+  if (authBtn) authBtn.innerHTML = resolved === 'light' ? SVG.moon : SVG.sun;
 
   if (persist) {
     state.theme = themePref;
@@ -1866,12 +2043,27 @@ function renderReports() {
 
 // ---------- TACTILE NUMPAD & SHEET MODAL ----------
 
+function sanitizeDecimalInput(raw) {
+  let clean = String(raw || '').replace(/,/g, '.').replace(/[^0-9.]/g, '');
+  const parts = clean.split('.');
+  if (parts.length > 2) clean = parts[0] + '.' + parts.slice(1).join('');
+  const [intPart, decPart] = clean.split('.');
+  if (decPart !== undefined) {
+    clean = `${intPart.slice(0, 7)}.${decPart.slice(0, 2)}`;
+  } else {
+    clean = intPart.slice(0, 7);
+  }
+  return clean;
+}
+
 function setNumpadValue(valStr) {
-  numpadRaw = valStr;
+  numpadRaw = sanitizeDecimalInput(valStr);
   const num = Number(numpadRaw) || 0;
   document.getElementById('txAmount').value = num > 0 ? num.toFixed(2) : '';
-  document.getElementById('numpadDisplay').textContent =
-    numpadRaw === '' ? '0.00' : numpadRaw;
+  const inputEl = document.getElementById('numpadInput');
+  if (inputEl && inputEl.value !== numpadRaw) {
+    inputEl.value = numpadRaw;
+  }
 
   const pill = document.getElementById('txRatePill');
   if (currentTxType === 'expense') {
@@ -1965,6 +2157,12 @@ function openTxModal(presetType = 'expense', presetData = {}) {
   txChannel = null;
   setNumpadValue(presetData.amount ? String(presetData.amount) : '');
   refreshTxFormFields(presetData);
+  if (window.matchMedia('(max-width: 768px), (pointer: coarse)').matches && !presetData.p2p) {
+    setTimeout(() => {
+      const inp = document.getElementById('numpadInput');
+      if (inp) inp.focus();
+    }, 90);
+  }
 }
 
 function defaultTxDesc() {
@@ -2770,6 +2968,12 @@ document.querySelectorAll('#txTypeTabs .seg-btn').forEach((btn) => {
     setNumpadValue(numpadRaw);
     refreshTxFormFields();
   });
+});
+
+document.getElementById('numpadInput')?.addEventListener('input', (e) => {
+  const clean = sanitizeDecimalInput(e.target.value);
+  if (e.target.value !== clean) e.target.value = clean;
+  setNumpadValue(clean);
 });
 
 document.getElementById('numpad').addEventListener('click', (e) => {

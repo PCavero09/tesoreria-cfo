@@ -2264,3 +2264,208 @@ details.apple-disclosure summary {
   border-color: var(--text);
   transform: scale(1.06);
 }
+
+/* ---------- v15: PRO AUTH GATE (LOGIN + SIGNUP) & NATIVE MOBILE AMOUNT INPUT ---------- */
+.auth-gate {
+  position: relative;
+}
+.auth-theme-fab {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  right: 16px;
+  z-index: 10;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  box-shadow: var(--shadow-soft);
+}
+.auth-pro-card {
+  max-width: 420px;
+  padding: 26px 22px 20px;
+  text-align: left;
+}
+.auth-brand-head {
+  text-align: center;
+  margin-bottom: 14px;
+}
+.auth-orbit-sm {
+  width: 104px;
+  height: 104px;
+  margin: 0 auto 10px;
+}
+.auth-orbit-sm .puffy-orb {
+  width: 28px;
+  height: 28px;
+  font-size: 0.72rem;
+}
+.auth-orbit-sm .orb-pen { top: -11px; left: 38px; }
+.auth-orbit-sm .orb-usd { bottom: -11px; left: 38px; }
+.auth-orbit-sm .orb-eur { top: 38px; left: -11px; }
+.auth-orbit-sm .orb-usdt { top: 38px; right: -11px; }
+.auth-orbit-sm .plasma-core-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+}
+
+.auth-mode-tabs {
+  margin-bottom: 14px;
+}
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.auth-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.auth-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding-left: 2px;
+}
+.auth-field-hint {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.auth-field-hint.ok { color: #10b981; }
+.auth-field-hint.err { color: var(--danger); }
+
+.auth-pass-toggle {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+.auth-pass-toggle:hover {
+  color: var(--text);
+  background: var(--surface-muted);
+}
+
+.auth-row-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: -2px;
+}
+.auth-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.auth-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.auth-link-btn {
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 2px;
+}
+.auth-link-btn:hover { text-decoration: underline; }
+
+.auth-inline-error {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  color: var(--danger);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.pass-strength-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin-top: 2px;
+}
+.pass-strength-bar span {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--border);
+  transition: background-color 0.2s ease;
+}
+.pass-strength-bar[data-level="1"] span:nth-child(1) { background: var(--danger); }
+.pass-strength-bar[data-level="2"] span:nth-child(-n+2) { background: #f59e0b; }
+.pass-strength-bar[data-level="3"] span:nth-child(-n+3) { background: var(--primary); }
+.pass-strength-bar[data-level="4"] span { background: #10b981; }
+
+.auth-trust-footer {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* Native OS Amount Input (Mobile) + Desktop-only On-screen Numpad */
+.amount-input-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.amount-currency {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.amount-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 2.15rem;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  padding: 0;
+  outline: none;
+  caret-color: var(--primary);
+}
+.amount-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.42;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .numpad {
+    display: none !important;
+  }
+}

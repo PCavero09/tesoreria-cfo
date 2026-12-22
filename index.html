@@ -30,46 +30,141 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- PLASMA 60FPS AUTH GATE -->
+  <!-- PRO AUTH GATE (LOGIN + CREAR CUENTA) -->
   <div class="auth-gate" id="authScreen">
-    <div class="auth-card">
-      <!-- Signature Plasma 3D Glossy Puffy Currency Orbs Ring -->
-      <div class="plasma-orbit-stage" aria-hidden="true">
-        <div class="plasma-orbit-ring">
-          <span class="puffy-orb orb-pen">S/</span>
-          <span class="puffy-orb orb-usd">$</span>
-          <span class="puffy-orb orb-eur">€</span>
-          <span class="puffy-orb orb-usdt">₮</span>
+    <button type="button" class="btn-icon-clean auth-theme-fab" id="authThemeBtn" aria-label="Cambiar tema"></button>
+    <div class="auth-card auth-pro-card">
+      <div class="auth-brand-head">
+        <div class="plasma-orbit-stage auth-orbit-sm" aria-hidden="true">
+          <div class="plasma-orbit-ring">
+            <span class="puffy-orb orb-pen">S/</span>
+            <span class="puffy-orb orb-usd">$</span>
+            <span class="puffy-orb orb-eur">€</span>
+            <span class="puffy-orb orb-usdt">₮</span>
+          </div>
+          <div class="plasma-core-logo">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+          </div>
         </div>
-        <div class="plasma-core-logo">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-        </div>
+        <h1 class="auth-title" id="authHeading">Mi Wallet</h1>
+        <p class="auth-sub" id="authSubtitle">Tu dinero claro, en un solo lugar</p>
       </div>
 
-      <h1 class="auth-title">Mi Wallet</h1>
-      <p class="auth-sub">Tu dinero claro, en un solo lugar</p>
+      <div class="segmented auth-mode-tabs" id="authModeTabs" role="tablist">
+        <button type="button" class="seg-btn active" data-auth-mode="login" role="tab" aria-selected="true">Iniciar sesión</button>
+        <button type="button" class="seg-btn" data-auth-mode="register" role="tab" aria-selected="false">Crear cuenta</button>
+      </div>
 
-      <div class="auth-user-chips" id="authUserChips"></div>
+      <!-- TAB 1: INICIAR SESIÓN -->
+      <div id="authLoginPane">
+        <div class="auth-user-chips" id="authUserChips"></div>
 
-      <form id="authForm" class="form-stack" autocomplete="off">
-        <div class="plasma-input-wrap" id="authUserBox">
-          <span class="plasma-prefix">@</span>
-          <input type="text" id="authUsername" required placeholder="usuario" aria-label="Usuario" autocapitalize="none" spellcheck="false" />
-        </div>
+        <form id="authForm" class="form-stack" autocomplete="on">
+          <label class="auth-field">
+            <span class="auth-label">Usuario</span>
+            <div class="plasma-input-wrap" id="authUserBox">
+              <span class="plasma-prefix">@</span>
+              <input type="text" id="authUsername" required placeholder="tu_usuario" aria-label="Usuario" autocomplete="username" autocapitalize="none" spellcheck="false" />
+            </div>
+          </label>
 
-        <div class="plasma-input-wrap" id="authPassBox">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <input type="password" id="authSecret" required placeholder="Clave o PIN" aria-label="Clave o PIN" />
-        </div>
+          <label class="auth-field">
+            <span class="auth-label">Contraseña o PIN</span>
+            <div class="plasma-input-wrap" id="authPassBox">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <input type="password" id="authSecret" required placeholder="Ingresa tu clave" aria-label="Contraseña o PIN" autocomplete="current-password" />
+              <button type="button" class="auth-pass-toggle" data-toggle-pass="authSecret" aria-label="Mostrar u ocultar contraseña"></button>
+            </div>
+          </label>
 
-        <div id="authFirstHint" class="auth-hint-pill" hidden>
-          Acceso inicial Admin: <strong>@pcavero</strong> · PIN <strong>1234</strong>
-        </div>
+          <div class="auth-row-meta">
+            <label class="auth-check">
+              <input type="checkbox" id="authRemember" checked />
+              <span>Mantener sesión</span>
+            </label>
+            <button type="button" class="auth-link-btn" id="authGoRegisterBtn">¿Eres nuevo?</button>
+          </div>
 
-        <button type="submit" class="btn btn-ink btn-full plasma-auth-btn" id="authSubmitBtn">
-          Entrar
-        </button>
-      </form>
+          <div id="authFirstHint" class="auth-hint-pill" hidden>
+            Acceso inicial: <strong>@pcavero</strong> · PIN <strong>1234</strong>
+          </div>
+
+          <div id="authErrorMsg" class="auth-inline-error" role="alert" hidden></div>
+
+          <button type="submit" class="btn btn-ink btn-full plasma-auth-btn" id="authSubmitBtn">
+            Iniciar sesión
+          </button>
+        </form>
+      </div>
+
+      <!-- TAB 2: CREAR CUENTA -->
+      <div id="authRegisterPane" hidden>
+        <form id="registerForm" class="form-stack" autocomplete="on">
+          <label class="auth-field">
+            <span class="auth-label">Nombre completo</span>
+            <div class="plasma-input-wrap">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              <input type="text" id="regDisplayName" required placeholder="Ej. Paolo Cavero" maxlength="40" autocomplete="name" />
+            </div>
+          </label>
+
+          <label class="auth-field">
+            <div class="auth-label-row">
+              <span class="auth-label">Usuario</span>
+              <span class="auth-field-hint" id="regUserStatus"></span>
+            </div>
+            <div class="plasma-input-wrap">
+              <span class="plasma-prefix">@</span>
+              <input type="text" id="regUsername" required placeholder="ej. paolo" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" />
+            </div>
+          </label>
+
+          <label class="auth-field">
+            <div class="auth-label-row">
+              <span class="auth-label">Contraseña o PIN</span>
+              <span class="auth-field-hint" id="regStrengthLabel">Mín. 4 caracteres</span>
+            </div>
+            <div class="plasma-input-wrap">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <input type="password" id="regSecret" required minlength="4" placeholder="Crea tu clave" autocomplete="new-password" />
+              <button type="button" class="auth-pass-toggle" data-toggle-pass="regSecret" aria-label="Mostrar u ocultar contraseña"></button>
+            </div>
+            <div class="pass-strength-bar" id="regStrengthBar" aria-hidden="true">
+              <span></span><span></span><span></span><span></span>
+            </div>
+          </label>
+
+          <label class="auth-field">
+            <div class="auth-label-row">
+              <span class="auth-label">Confirmar contraseña</span>
+              <span class="auth-field-hint" id="regConfirmStatus"></span>
+            </div>
+            <div class="plasma-input-wrap">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><polyline points="20 6 9 17 4 12"/></svg>
+              <input type="password" id="regSecretConfirm" required minlength="4" placeholder="Repite tu clave" autocomplete="new-password" />
+            </div>
+          </label>
+
+          <label class="auth-field">
+            <span class="auth-label">Efectivo inicial (opcional)</span>
+            <div class="plasma-input-wrap">
+              <span class="plasma-prefix">S/</span>
+              <input type="text" id="regInitialBalance" inputmode="decimal" placeholder="0.00" autocomplete="off" />
+            </div>
+          </label>
+
+          <div id="regErrorMsg" class="auth-inline-error" role="alert" hidden></div>
+
+          <button type="submit" class="btn btn-ink btn-full plasma-auth-btn" id="regSubmitBtn">
+            Crear cuenta y entrar
+          </button>
+        </form>
+      </div>
+
+      <div class="auth-trust-footer">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>Acceso cifrado SHA-256 · Privacidad local garantizada</span>
+      </div>
     </div>
   </div>
 
@@ -196,7 +291,19 @@
 
         <div class="amount-box">
           <div style="min-width:0;flex:1">
-            <div class="amount-display" id="numpadDisplay">0.00</div>
+            <div class="amount-input-wrap">
+              <span class="amount-currency">S/</span>
+              <input
+                type="text"
+                inputmode="decimal"
+                enterkeyhint="done"
+                autocomplete="off"
+                id="numpadInput"
+                class="amount-input"
+                placeholder="0.00"
+                aria-label="Monto en Soles"
+              />
+            </div>
             <div class="amount-sub" id="txAccountBalanceHint">Monto en Soles (S/)</div>
           </div>
           <select id="txAccount" class="account-inline-select" aria-label="Cuenta"></select>

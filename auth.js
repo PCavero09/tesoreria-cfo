@@ -96,7 +96,74 @@ export async function loginUser(usernameInput, secretInput, remember = true) {
   };
   sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
   if (remember) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  else localStorage.removeItem(SESSION_KEY);
   return { ok: true, user: session };
+}
+
+export function normalizeUsername(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '')
+    .replace(/[^a-z0-9_.-]/g, '');
+}
+
+export function isUsernameAvailable(raw) {
+  const clean = normalizeUsername(raw);
+  if (clean.length < 3) return { clean, valid: false, available: false, reason: 'Mínimo 3 caracteres' };
+  const users = getUsers();
+  const exists = users.some((u) => u.username === clean);
+  return {
+    clean,
+    valid: true,
+    available: !exists,
+    reason: exists ? 'Usuario ya registrado' : 'Disponible'
+  };
+}
+
+export async function registerUser({ username, displayName, secret, initialBalance = 0, remember = true }) {
+  const clean = normalizeUsername(username);
+  if (clean.length < 3) {
+    return { ok: false, error: 'El usuario debe tener al menos 3 caracteres.' };
+  }
+  const cleanName = String(displayName || '').trim();
+  if (cleanName.length < 2) {
+    return { ok: false, error: 'Ingresa tu nombre completo.' };
+  }
+  if (!secret || String(secret).length < 4) {
+    return { ok: false, error: 'La contraseña debe tener al menos 4 caracteres.' };
+  }
+
+  const users = await ensureUsersInitialized();
+  if (users.some((u) => u.username === clean)) {
+    return { ok: false, error: `El usuario @${clean} ya está en uso.` };
+  }
+
+  const passwordHash = await hashSecret(secret);
+  const newUser = {
+    username: clean,
+    displayName: cleanName,
+    role: 'user',
+    passwordHash,
+    isDefaultSecret: false,
+    currency: 'PEN',
+    active: true,
+    initialBalance: Math.max(0, Number(initialBalance) || 0),
+    createdAt: new Date().toISOString()
+  };
+  users.push(newUser);
+  saveUsers(users);
+
+  const session = {
+    username: newUser.username,
+    displayName: newUser.displayName,
+    role: newUser.role,
+    loggedAt: new Date().toISOString()
+  };
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  if (remember) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  else localStorage.removeItem(SESSION_KEY);
+  return { ok: true, user: session, userObj: newUser };
 }
 
 export function logoutUser() {
