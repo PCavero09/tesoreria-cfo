@@ -104,6 +104,10 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
           <span>Tarjetas</span>
         </button>
+        <button class="nav-item" data-view="subscriptions">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          <span>Suscripciones</span>
+        </button>
         <button class="nav-item" data-view="reports">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>Reportes & Ajustes</span>
@@ -356,6 +360,86 @@
         <div style="width:40px"></div>
       </div>
       <div id="txDetailContent" class="form-stack"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Crear / Editar Suscripción o Pago Fijo (100% Editable) -->
+  <div class="modal-backdrop" id="subModal" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="subModalTitle">
+      <div class="sheet-header">
+        <button type="button" class="btn-circle" data-close-modal="subModal" aria-label="Cerrar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+        <h3 id="subModalTitle">Nueva suscripción</h3>
+        <div style="width:40px"></div>
+      </div>
+
+      <div class="sub-presets-row" id="subQuickPresets"></div>
+
+      <form id="subForm" class="form-stack">
+        <input type="hidden" id="subId" value="" />
+        <label class="field">
+          <span>Servicio o pago fijo</span>
+          <input type="text" id="subName" required placeholder="Ej. Entel Plan, Spotify, Netflix, Internet" maxlength="36" />
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>Monto</span>
+            <input type="number" step="0.01" min="0.01" id="subAmount" required placeholder="29.90" inputmode="decimal" />
+          </label>
+          <label class="field">
+            <span>Moneda</span>
+            <select id="subCurrency">
+              <option value="PEN">S/ Soles</option>
+              <option value="USD">$ Dólares</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Día de cobro (1–31)</span>
+            <input type="number" min="1" max="31" id="subBillingDay" required value="15" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span>Frecuencia</span>
+            <select id="subCycle">
+              <option value="monthly">Mensual</option>
+              <option value="yearly">Anual</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Cuenta / Tarjeta</span>
+            <select id="subAccount"></select>
+          </label>
+          <label class="field">
+            <span>Categoría</span>
+            <select id="subCategory"></select>
+          </label>
+        </div>
+        <div class="field">
+          <span>Ícono y color</span>
+          <div class="sub-icon-picker" id="subIconPicker"></div>
+          <input type="hidden" id="subIconKey" value="phone" />
+          <input type="hidden" id="subColor" value="#2563eb" />
+        </div>
+        <button type="submit" class="btn btn-ink btn-full" style="min-height:48px;margin-top:4px">Guardar suscripción</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Acción rápida de Suscripción (Marcar Pagado / Editar / Eliminar) -->
+  <div class="modal-backdrop" id="subDetailModal" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="subDetailTitle">
+      <div class="sheet-header">
+        <button type="button" class="btn-circle" data-close-modal="subDetailModal" aria-label="Cerrar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+        <h3 id="subDetailTitle">Suscripción</h3>
+        <div style="width:40px"></div>
+      </div>
+      <div id="subDetailContent" class="form-stack"></div>
     </div>
   </div>
 

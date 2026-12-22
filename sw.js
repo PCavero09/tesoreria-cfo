@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mi-wallet-v12';
+const CACHE_NAME = 'mi-wallet-v13';
 const ASSETS = [
   './',
   './index.html',

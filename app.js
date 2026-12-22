@@ -39,7 +39,11 @@ import {
   maskAmount,
   saveState,
   syncWithGist,
-  updateTransaction
+  updateTransaction,
+  upsertSubscription,
+  deleteSubscription,
+  toggleSubscriptionPaid,
+  getSubscriptionsForMonth
 } from './store.js';
 
 let session = null;
@@ -51,6 +55,9 @@ let txChannel = null;
 let toastTimer = null;
 let lastDeleted = null;
 let selectedMonth = todayISO().slice(0, 7);
+let subMonth = todayISO().slice(0, 7);
+let subFlipDir = '';
+let subSortBy = 'date';
 
 function loadFilters() {
   try {
@@ -80,6 +87,7 @@ const VIEW_TITLES = {
   dashboard: 'Mi Wallet',
   transactions: 'Movimientos',
   cards: 'Tarjetas',
+  subscriptions: 'Suscripciones',
   cfo: 'Auditor CFO',
   reports: 'Reportes & Ajustes'
 };
@@ -927,6 +935,21 @@ function renderDashboard() {
 
     ${renderWalletsCard()}
 
+    <section class="card" style="padding:14px 16px;cursor:pointer" data-goto="subscriptions">
+      <div class="list-head">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="tx-icon" style="background:var(--primary-soft);color:var(--primary)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          </span>
+          <div>
+            <div style="font-size:0.9rem;font-weight:700">Suscripciones &amp; Pagos Fijos</div>
+            <div class="kpi-sub">${(state.subscriptions || []).length} activos · Toca para ver calendario</div>
+          </div>
+        </div>
+        <span class="mono" style="font-size:0.9rem;font-weight:700">${mask(getSubscriptionsForMonth(state, selectedMonth).remainingPEN)}</span>
+      </div>
+    </section>
+
     <section class="card">
       ${renderBulletGraph({
         title: 'Compromiso Urgente vs. Liquidez',
@@ -1295,6 +1318,243 @@ function renderCards() {
         `
         )
         .join('')}
+    </section>
+  `;
+}
+
+// ---------- VIEW 6: SUSCRIPCIONES & PAGOS FIJOS (SPIRAL CALENDAR) ----------
+
+const SUB_ICONS = {
+  phone: {
+    label: 'Celular',
+    color: '#2563eb',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>`
+  },
+  music: {
+    label: 'Música',
+    color: '#1DB954',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`
+  },
+  video: {
+    label: 'Streaming',
+    color: '#E50914',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>`
+  },
+  cloud: {
+    label: 'Nube',
+    color: '#0095D9',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>`
+  },
+  wifi: {
+    label: 'Internet',
+    color: '#0ea5e9',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`
+  },
+  work: {
+    label: 'App / IA',
+    color: '#111827',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 9h6M9 15h4"/></svg>`
+  },
+  gym: {
+    label: 'Gym',
+    color: '#f59e0b',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11"/></svg>`
+  },
+  bolt: {
+    label: 'Servicio',
+    color: '#7c3aed',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`
+  },
+  shield: {
+    label: 'Seguro',
+    color: '#10b981',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`
+  },
+  custom: {
+    label: 'Otro',
+    color: '#ec4899',
+    svg: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>`
+  }
+};
+
+const SUB_PRESETS = [
+  { name: 'Entel', amount: 49.9, currency: 'PEN', iconKey: 'phone', color: '#FF5A00', category: 'Servicios / Celular' },
+  { name: 'Claro', amount: 49.9, currency: 'PEN', iconKey: 'phone', color: '#D92D20', category: 'Servicios / Celular' },
+  { name: 'Movistar', amount: 49.9, currency: 'PEN', iconKey: 'phone', color: '#00A9E0', category: 'Servicios / Celular' },
+  { name: 'Spotify', amount: 20.9, currency: 'PEN', iconKey: 'music', color: '#1DB954', category: 'Ocio / Salidas' },
+  { name: 'Netflix', amount: 28.9, currency: 'PEN', iconKey: 'video', color: '#E50914', category: 'Ocio / Salidas' },
+  { name: 'YouTube', amount: 23.9, currency: 'PEN', iconKey: 'video', color: '#FF0000', category: 'Ocio / Salidas' },
+  { name: 'Google One', amount: 6.49, currency: 'PEN', iconKey: 'cloud', color: '#2563EB', category: 'Servicios / Celular' },
+  { name: 'iCloud+', amount: 0.99, currency: 'USD', iconKey: 'cloud', color: '#0284C7', category: 'Servicios / Celular' },
+  { name: 'Internet', amount: 79.0, currency: 'PEN', iconKey: 'wifi', color: '#0EA5E9', category: 'Vivienda / Aporte Casa' },
+  { name: 'Gym', amount: 99.0, currency: 'PEN', iconKey: 'gym', color: '#F59E0B', category: 'Salud' }
+];
+
+function formatRelativeDueDate(dateISO, isPaid) {
+  if (isPaid) {
+    const [y, m, d] = dateISO.split('-').map(Number);
+    const shortDate = new Date(y, m - 1, d).toLocaleDateString('es-PE', { day: 'numeric', month: 'short' });
+    return `Pagado · ${shortDate}`;
+  }
+  const today = todayISO();
+  const [ty, tm, td] = today.split('-').map(Number);
+  const [y, m, d] = dateISO.split('-').map(Number);
+  const diffDays = Math.round((new Date(y, m - 1, d) - new Date(ty, tm - 1, td)) / 86400000);
+  const dt = new Date(y, m - 1, d);
+  const weekday = dt.toLocaleDateString('es-PE', { weekday: 'long' });
+  const dayMonth = dt.toLocaleDateString('es-PE', { day: 'numeric', month: 'short' });
+  if (diffDays === 0) return `Hoy, ${dayMonth}`;
+  if (diffDays === 1) return `Mañana, ${dayMonth}`;
+  if (diffDays === -1) return `Ayer, ${dayMonth}`;
+  const capWeekday = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  return `${capWeekday}, ${dayMonth}`;
+}
+
+function renderSubscriptions() {
+  const hide = !!state.hideBalance;
+  const currentMonthKey = todayISO().slice(0, 7);
+  const todayStr = todayISO();
+  const summary = getSubscriptionsForMonth(state, subMonth);
+
+  const [y, m] = subMonth.split('-').map(Number);
+  const monthName = new Date(y, m - 1, 1).toLocaleDateString('es-PE', { month: 'long' });
+  const capMonth = monthName.charAt(0).toUpperCase() + monthName.slice(1);
+
+  const isCurrent = subMonth === currentMonthKey;
+  const isFuture = subMonth > currentMonthKey;
+  const heroVal = isCurrent ? summary.remainingPEN : summary.totalScheduledPEN;
+  const heroSub = isCurrent
+    ? summary.items.length === 0
+      ? 'Sin suscripciones registradas'
+      : summary.remainingPEN === 0
+      ? 'Todo pagado este mes'
+      : 'Pendiente este mes'
+    : isFuture
+    ? `Vence en ${capMonth}`
+    : `Total en ${capMonth}`;
+
+  // Build Monday-first 7-column calendar grid
+  const firstDow = (new Date(y, m - 1, 1).getDay() + 6) % 7; // 0 = Mon .. 6 = Sun
+  const prevMonthDays = new Date(y, m - 1, 0).getDate();
+  const totalCells = Math.ceil((firstDow + summary.daysInMonth) / 7) * 7;
+
+  const byDay = {};
+  summary.items.forEach((item) => {
+    if (!byDay[item.day]) byDay[item.day] = [];
+    byDay[item.day].push(item);
+  });
+
+  let gridHtml = '';
+  for (let i = 0; i < totalCells; i++) {
+    if (i < firstDow) {
+      const d = prevMonthDays - firstDow + i + 1;
+      gridHtml += `<div class="sub-cal-cell"><span class="sub-cal-day outside">${d}</span></div>`;
+    } else if (i >= firstDow + summary.daysInMonth) {
+      const d = i - (firstDow + summary.daysInMonth) + 1;
+      gridHtml += `<div class="sub-cal-cell"><span class="sub-cal-day outside">${d}</span></div>`;
+    } else {
+      const dayNum = i - firstDow + 1;
+      const cellDateISO = `${subMonth}-${String(dayNum).padStart(2, '0')}`;
+      const isToday = cellDateISO === todayStr;
+      const daySubs = byDay[dayNum] || [];
+      if (daySubs.length > 0) {
+        const primary = daySubs[0];
+        const iconObj = SUB_ICONS[primary.iconKey] || SUB_ICONS.custom;
+        const allPaid = daySubs.every((s) => s.isPaid);
+        gridHtml += `
+          <div class="sub-cal-cell">
+            <button type="button" class="sub-cal-tile ${isToday ? 'is-today' : ''}" style="background:${esc(primary.color || iconObj.color)}" data-open-sub="${primary.id}" aria-label="${esc(primary.name)} día ${dayNum}">
+              ${iconObj.svg}
+              <span class="sub-day-badge">${dayNum}</span>
+              ${allPaid ? `<span class="sub-paid-badge" aria-label="Pagado"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>` : ''}
+            </button>
+          </div>`;
+      } else {
+        gridHtml += `<div class="sub-cal-cell"><span class="sub-cal-day ${isToday ? 'today' : ''}">${dayNum}</span></div>`;
+      }
+    }
+  }
+
+  const flipClass = subFlipDir === 'next' ? 'flip-next' : subFlipDir === 'prev' ? 'flip-prev' : '';
+  subFlipDir = '';
+
+  const sortedItems = [...summary.items].sort((a, b) => {
+    if (subSortBy === 'amount') return b.amountPEN - a.amountPEN;
+    if (a.isPaid !== b.isPaid) return a.isPaid ? 1 : -1;
+    return a.day - b.day;
+  });
+
+  const ringsHtml = Array.from({ length: 12 })
+    .map(() => `<span class="spiral-ring"><span class="spiral-wire"></span><span class="spiral-hole"></span></span>`)
+    .join('');
+
+  return `
+    <div class="sub-topbar-row">
+      <span class="kpi-sub">${summary.items.length} pagos fijos</span>
+      <button type="button" class="btn btn-sm btn-ink" id="addSubBtn">+ Agregar</button>
+    </div>
+
+    <section class="sub-hero">
+      <div class="sub-hero-amount ${hide ? 'balance-masked' : ''}" ${hide ? '' : `data-count-to="${heroVal}"`}>${maskAmount(formatPEN(heroVal), hide)}</div>
+      <div class="sub-hero-sub">${esc(heroSub)}</div>
+    </section>
+
+    <section class="sub-calendar-wrap">
+      <div class="spiral-rings" aria-hidden="true">${ringsHtml}</div>
+      <div class="sub-calendar-card">
+        <div class="sub-calendar-sheet ${flipClass}">
+          <div class="sub-cal-header">
+            <div class="sub-cal-title">${esc(capMonth)} <span>${y}</span></div>
+            <div class="sub-cal-nav">
+              <button type="button" id="subPrevMonth" aria-label="Mes anterior">‹</button>
+              <button type="button" id="subNextMonth" aria-label="Mes siguiente">›</button>
+            </div>
+          </div>
+          <div class="sub-cal-weekdays">
+            <span>Lun</span><span>Mar</span><span>Mié</span><span>Jue</span><span>Vie</span><span>Sáb</span><span>Dom</span>
+          </div>
+          <div class="sub-cal-grid">${gridHtml}</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="sub-upcoming-head">
+        <h3>Próximos</h3>
+        <button type="button" class="sub-sort-pill" id="subSortBtn">${subSortBy === 'amount' ? 'Por monto ⌄' : 'Por fecha ⌄'}</button>
+      </div>
+      ${
+        sortedItems.length === 0
+          ? `<div class="card" style="text-align:center;padding:24px 16px">
+              <p class="kpi-sub" style="margin-bottom:12px">Agrega tus planes de celular, Spotify, Netflix o pagos mensuales para verlos en tu calendario.</p>
+              <button type="button" class="btn btn-ink btn-sm" id="addSubEmptyBtn">+ Agregar suscripción</button>
+            </div>`
+          : `<div class="sub-list">
+              ${sortedItems
+                .map((s) => {
+                  const iconObj = SUB_ICONS[s.iconKey] || SUB_ICONS.custom;
+                  const amtDisplay =
+                    s.currency === 'USD'
+                      ? `$ ${s.amount.toFixed(2)} (${formatPEN(s.amountPEN)})`
+                      : formatPEN(s.amountPEN);
+                  return `
+                    <div class="sub-row" data-open-sub="${s.id}">
+                      <div class="sub-row-left">
+                        <div class="sub-row-icon" style="background:${esc(s.color || iconObj.color)}">
+                          ${iconObj.svg}
+                          ${s.isPaid ? `<span class="sub-paid-badge"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>` : ''}
+                        </div>
+                        <div style="min-width:0">
+                          <div class="sub-row-name">${esc(s.name)}</div>
+                          <div class="sub-row-sub ${s.isPaid ? 'paid' : ''}">${esc(formatRelativeDueDate(s.dateISO, s.isPaid))}</div>
+                        </div>
+                      </div>
+                      <div class="sub-row-amount ${hide ? 'balance-masked' : ''}">${maskAmount(amtDisplay, hide)}</div>
+                    </div>`;
+                })
+                .join('')}
+            </div>`
+      }
     </section>
   `;
 }
@@ -1930,15 +2190,26 @@ function render() {
     viewContainer.innerHTML = `
       <div class="segmented" style="margin-bottom:4px">
         <button type="button" class="seg-btn active" data-goto="cfo">Auditor CFO</button>
-        <button type="button" class="seg-btn" data-goto="reports">Reportes & Ajustes</button>
+        <button type="button" class="seg-btn" data-goto="subscriptions">Suscripciones</button>
+        <button type="button" class="seg-btn" data-goto="reports">Reportes</button>
       </div>
       ${renderCFO()}
+    `;
+  } else if (currentView === 'subscriptions') {
+    viewContainer.innerHTML = `
+      <div class="segmented" style="margin-bottom:4px">
+        <button type="button" class="seg-btn" data-goto="cfo">Auditor CFO</button>
+        <button type="button" class="seg-btn active" data-goto="subscriptions">Suscripciones</button>
+        <button type="button" class="seg-btn" data-goto="reports">Reportes</button>
+      </div>
+      ${renderSubscriptions()}
     `;
   } else if (currentView === 'reports') {
     viewContainer.innerHTML = `
       <div class="segmented" style="margin-bottom:4px">
         <button type="button" class="seg-btn" data-goto="cfo">Auditor CFO</button>
-        <button type="button" class="seg-btn active" data-goto="reports">Reportes & Ajustes</button>
+        <button type="button" class="seg-btn" data-goto="subscriptions">Suscripciones</button>
+        <button type="button" class="seg-btn active" data-goto="reports">Reportes</button>
       </div>
       ${renderReports()}
     `;
@@ -1960,6 +2231,36 @@ function bindViewEvents() {
   if (prevBtn) prevBtn.onclick = () => shiftMonth(-1);
   const nextBtn = document.getElementById('nextMonthBtn');
   if (nextBtn) nextBtn.onclick = () => shiftMonth(1);
+
+  const shiftSubMonth = (delta) => {
+    const [y, m] = subMonth.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    subMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    subFlipDir = delta > 0 ? 'next' : 'prev';
+    haptic();
+    render();
+  };
+  const subPrevBtn = document.getElementById('subPrevMonth');
+  if (subPrevBtn) subPrevBtn.onclick = () => shiftSubMonth(-1);
+  const subNextBtn = document.getElementById('subNextMonth');
+  if (subNextBtn) subNextBtn.onclick = () => shiftSubMonth(1);
+
+  const subSortBtn = document.getElementById('subSortBtn');
+  if (subSortBtn) {
+    subSortBtn.onclick = () => {
+      subSortBy = subSortBy === 'date' ? 'amount' : 'date';
+      haptic();
+      render();
+    };
+  }
+  const addSubBtn = document.getElementById('addSubBtn');
+  if (addSubBtn) addSubBtn.onclick = () => openSubModal();
+  const addSubEmptyBtn = document.getElementById('addSubEmptyBtn');
+  if (addSubEmptyBtn) addSubEmptyBtn.onclick = () => openSubModal();
+
+  document.querySelectorAll('[data-open-sub]').forEach((el) => {
+    el.onclick = () => openSubDetailModal(el.dataset.openSub);
+  });
 
   const togglePrivacyBtn = document.getElementById('togglePrivacyBtn');
   if (togglePrivacyBtn) {
@@ -2693,6 +2994,149 @@ document.getElementById('cardForm').addEventListener('submit', (e) => {
   saveState(state, activeUser());
   document.getElementById('cardModal').hidden = true;
   showToast('Guardado');
+  render();
+});
+
+function openSubModal(subId = null) {
+  const modal = document.getElementById('subModal');
+  modal.hidden = false;
+  const sub = subId ? (state.subscriptions || []).find((s) => s.id === subId) : null;
+
+  document.getElementById('subModalTitle').textContent = sub ? 'Editar suscripción' : 'Nueva suscripción';
+  document.getElementById('subId').value = sub ? sub.id : '';
+  document.getElementById('subName').value = sub ? sub.name : '';
+  document.getElementById('subAmount').value = sub ? sub.amount : '';
+  document.getElementById('subCurrency').value = sub ? sub.currency : 'PEN';
+  document.getElementById('subBillingDay').value = sub ? sub.billingDay : new Date().getDate();
+  document.getElementById('subCycle').value = sub ? sub.cycle : 'monthly';
+
+  const accSel = document.getElementById('subAccount');
+  accSel.innerHTML = state.accounts
+    .filter((a) => a.strategy !== 'cancelled')
+    .map((a) => `<option value="${a.id}">${esc(accountDisplayName(a))}</option>`)
+    .join('');
+  accSel.value = sub?.accountId || state.accounts[0]?.id || 'debit-main';
+
+  const catSel = document.getElementById('subCategory');
+  catSel.innerHTML = CATEGORIES.expense.map((c) => `<option value="${c}">${c}</option>`).join('');
+  catSel.value = sub?.category || 'Servicios / Celular';
+
+  const activeIcon = sub?.iconKey || 'phone';
+  const activeColor = sub?.color || SUB_ICONS[activeIcon]?.color || '#2563eb';
+  document.getElementById('subIconKey').value = activeIcon;
+  document.getElementById('subColor').value = activeColor;
+
+  const presetsWrap = document.getElementById('subQuickPresets');
+  presetsWrap.hidden = !!sub;
+  presetsWrap.innerHTML = SUB_PRESETS.map(
+    (p, i) => `<button type="button" class="chip" data-sub-preset="${i}">${esc(p.name)}</button>`
+  ).join('');
+  presetsWrap.querySelectorAll('[data-sub-preset]').forEach((btn) => {
+    btn.onclick = () => {
+      const p = SUB_PRESETS[Number(btn.dataset.subPreset)];
+      document.getElementById('subName').value = p.name;
+      document.getElementById('subAmount').value = p.amount;
+      document.getElementById('subCurrency').value = p.currency;
+      document.getElementById('subCategory').value = p.category;
+      selectSubIcon(p.iconKey, p.color);
+      haptic();
+    };
+  });
+
+  const renderIconPicker = (selKey) => {
+    const picker = document.getElementById('subIconPicker');
+    picker.innerHTML = Object.entries(SUB_ICONS)
+      .map(
+        ([key, obj]) =>
+          `<button type="button" class="sub-icon-opt ${key === selKey ? 'active' : ''}" data-sub-icon="${key}" style="background:${obj.color}" title="${obj.label}">${obj.svg}</button>`
+      )
+      .join('');
+    picker.querySelectorAll('[data-sub-icon]').forEach((b) => {
+      b.onclick = () => {
+        const k = b.dataset.subIcon;
+        selectSubIcon(k, SUB_ICONS[k].color);
+      };
+    });
+  };
+  const selectSubIcon = (k, col) => {
+    document.getElementById('subIconKey').value = k;
+    document.getElementById('subColor').value = col;
+    renderIconPicker(k);
+  };
+  renderIconPicker(activeIcon);
+}
+
+function openSubDetailModal(subId) {
+  const summary = getSubscriptionsForMonth(state, subMonth);
+  const sub = summary.items.find((s) => s.id === subId);
+  if (!sub) return;
+  const modal = document.getElementById('subDetailModal');
+  const titleEl = document.getElementById('subDetailTitle');
+  const contentEl = document.getElementById('subDetailContent');
+  const acc = state.accounts.find((a) => a.id === sub.accountId);
+  const iconObj = SUB_ICONS[sub.iconKey] || SUB_ICONS.custom;
+
+  titleEl.textContent = sub.name;
+  contentEl.innerHTML = `
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:6px 0">
+      <div class="sub-row-icon" style="width:52px;height:52px;border-radius:16px;background:${esc(sub.color || iconObj.color)}">${iconObj.svg}</div>
+      <div class="balance-hero tabular" style="font-size:2rem;margin-top:4px">${sub.currency === 'USD' ? `$ ${sub.amount.toFixed(2)}` : formatPEN(sub.amount)}</div>
+      <div class="kpi-sub">${esc(formatRelativeDueDate(sub.dateISO, sub.isPaid))} · Día ${sub.billingDay}</div>
+    </div>
+    <div class="wallet-card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;font-size:0.84rem">
+      <div class="list-head"><span class="kpi-sub">Cuenta de cargo</span><strong>${esc(acc ? accountDisplayName(acc) : '—')}</strong></div>
+      <div class="list-head"><span class="kpi-sub">Categoría</span><strong>${esc(sub.category)}</strong></div>
+      <div class="list-head"><span class="kpi-sub">Estado (${esc(subMonth)})</span><strong class="${sub.isPaid ? 'text-accent' : ''}">${sub.isPaid ? 'Pagado' : 'Pendiente'}</strong></div>
+    </div>
+    <button type="button" class="btn ${sub.isPaid ? 'btn-ghost' : 'btn-ink'} btn-full" id="subTogglePaidBtn" style="min-height:46px">
+      ${sub.isPaid ? 'Desmarcar como pagado' : `Marcar pagado (${formatPEN(sub.amountPEN)})`}
+    </button>
+    <div class="form-row">
+      <button type="button" class="btn btn-ghost btn-full" id="subEditActionBtn">Editar</button>
+      <button type="button" class="btn btn-danger btn-full" id="subDeleteActionBtn">Eliminar</button>
+    </div>
+  `;
+  modal.hidden = false;
+
+  document.getElementById('subTogglePaidBtn').onclick = () => {
+    const res = toggleSubscriptionPaid(state, sub.id, subMonth, activeUser());
+    modal.hidden = true;
+    haptic(12);
+    showToast(res.paid ? `${sub.name} marcado pagado` : 'Pago revertido');
+    render();
+  };
+  document.getElementById('subEditActionBtn').onclick = () => {
+    modal.hidden = true;
+    openSubModal(sub.id);
+  };
+  document.getElementById('subDeleteActionBtn').onclick = () => {
+    modal.hidden = true;
+    deleteSubscription(state, sub.id, activeUser());
+    haptic();
+    showToast('Suscripción eliminada');
+    render();
+  };
+}
+
+document.getElementById('subForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const data = {
+    id: document.getElementById('subId').value || null,
+    name: document.getElementById('subName').value.trim(),
+    amount: Number(document.getElementById('subAmount').value),
+    currency: document.getElementById('subCurrency').value,
+    billingDay: Number(document.getElementById('subBillingDay').value),
+    cycle: document.getElementById('subCycle').value,
+    accountId: document.getElementById('subAccount').value,
+    category: document.getElementById('subCategory').value,
+    iconKey: document.getElementById('subIconKey').value,
+    color: document.getElementById('subColor').value
+  };
+  if (!data.name || !Number.isFinite(data.amount) || data.amount <= 0) return;
+  upsertSubscription(state, data, activeUser());
+  document.getElementById('subModal').hidden = true;
+  haptic(12);
+  showToast('Suscripción guardada');
   render();
 });
 

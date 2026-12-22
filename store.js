@@ -46,6 +46,7 @@ export function createInitialState() {
       'Transporte / Pasajes': 150,
       'Gasto Hormiga': 100
     },
+    subscriptions: [],
     accounts: [
       {
         id: 'debit-main',
@@ -190,6 +191,7 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
     emergencyGoal: 1000,
     fixedCommitmentsRemaining: 0,
     categoryBudgets: {},
+    subscriptions: [],
     accounts: [
       {
         id: 'debit-main',
@@ -270,6 +272,7 @@ export function loadState(username = 'pcavero', userMeta = null) {
     }
     if (parsed.hideBalance === undefined) parsed.hideBalance = false;
     if (!parsed.categoryBudgets) parsed.categoryBudgets = {};
+    if (!Array.isArray(parsed.subscriptions)) parsed.subscriptions = [];
     migratePeruAccounts(parsed, username);
     return parsed;
   } catch {
@@ -698,4 +701,138 @@ export async function syncWithGist(state, direction = 'push', username = 'pcaver
   state.syncConfig.lastSync = new Date().toISOString();
   saveState(state, username);
   return state;
+}
+
+export function upsertSubscription(state, subData, username = 'pcavero') {
+  if (!Array.isArray(state.subscriptions)) state.subscriptions = [];
+  const day = Math.min(31, Math.max(1, Math.round(Number(subData.billingDay) || 1)));
+  const amount = Math.max(0.01, Math.round((Number(subData.amount) || 0) * 100) / 100);
+  const existingIdx = subData.id ? state.subscriptions.findIndex((s) => s.id === subData.id) : -1;
+
+  if (existingIdx >= 0) {
+    const prev = state.subscriptions[existingIdx];
+    state.subscriptions[existingIdx] = {
+      ...prev,
+      name: String(subData.name || prev.name).trim(),
+      amount,
+      currency: subData.currency === 'USD' ? 'USD' : 'PEN',
+      billingDay: day,
+      cycle: subData.cycle === 'yearly' ? 'yearly' : 'monthly',
+      billingMonth: subData.billingMonth ? Number(subData.billingMonth) : prev.billingMonth || null,
+      accountId: subData.accountId || prev.accountId || 'debit-main',
+      category: subData.category || prev.category || 'Servicios / Celular',
+      iconKey: subData.iconKey || prev.iconKey || 'custom',
+      color: subData.color || prev.color || '#2563eb',
+      active: subData.active !== false
+    };
+  } else {
+    state.subscriptions.push({
+      id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: String(subData.name || 'Suscripción').trim(),
+      amount,
+      currency: subData.currency === 'USD' ? 'USD' : 'PEN',
+      billingDay: day,
+      cycle: subData.cycle === 'yearly' ? 'yearly' : 'monthly',
+      billingMonth: subData.billingMonth ? Number(subData.billingMonth) : new Date().getMonth() + 1,
+      accountId: subData.accountId || 'debit-main',
+      category: subData.category || 'Servicios / Celular',
+      iconKey: subData.iconKey || 'custom',
+      color: subData.color || '#2563eb',
+      active: true,
+      paidMonths: [],
+      paidTxMap: {}
+    });
+  }
+  saveState(state, username);
+  return state;
+}
+
+export function deleteSubscription(state, subId, username = 'pcavero') {
+  if (!Array.isArray(state.subscriptions)) return state;
+  state.subscriptions = state.subscriptions.filter((s) => s.id !== subId);
+  saveState(state, username);
+  return state;
+}
+
+export function toggleSubscriptionPaid(state, subId, monthKey, username = 'pcavero') {
+  if (!Array.isArray(state.subscriptions)) return { state, paid: false };
+  const sub = state.subscriptions.find((s) => s.id === subId);
+  if (!sub) return { state, paid: false };
+  if (!Array.isArray(sub.paidMonths)) sub.paidMonths = [];
+  if (!sub.paidTxMap || typeof sub.paidTxMap !== 'object') sub.paidTxMap = {};
+
+  const idx = sub.paidMonths.indexOf(monthKey);
+  if (idx >= 0) {
+    sub.paidMonths.splice(idx, 1);
+    const linkedTxId = sub.paidTxMap[monthKey];
+    delete sub.paidTxMap[monthKey];
+    if (linkedTxId && state.transactions.some((t) => t.id === linkedTxId)) {
+      deleteTransaction(state, linkedTxId, username);
+    } else {
+      saveState(state, username);
+    }
+    return { state, paid: false };
+  }
+
+  const [y, m] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const clampedDay = Math.min(daysInMonth, Math.max(1, sub.billingDay || 1));
+  const dueDateISO = `${monthKey}-${String(clampedDay).padStart(2, '0')}`;
+  const amountPEN =
+    sub.currency === 'USD'
+      ? Math.round(sub.amount * (state.usdRate || USD_RATE_EST) * 100) / 100
+      : sub.amount;
+
+  const txId = `tx-sub-${Date.now()}`;
+  const tx = {
+    id: txId,
+    type: 'expense',
+    amount: amountPEN,
+    date: dueDateISO,
+    desc: `${sub.name} (Recurrente)`,
+    accountId: sub.accountId || 'debit-main',
+    targetAccountId: null,
+    category: sub.category || 'Servicios / Celular',
+    channel: sub.accountId?.startsWith('cc-') ? 'card' : 'transfer'
+  };
+  sub.paidMonths.push(monthKey);
+  sub.paidTxMap[monthKey] = txId;
+  applyTransaction(state, tx, username);
+  return { state, paid: true, txId };
+}
+
+export function getSubscriptionsForMonth(state, monthKey) {
+  const subs = Array.isArray(state.subscriptions) ? state.subscriptions.filter((s) => s.active !== false) : [];
+  const [y, m] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const usdRate = state.usdRate || USD_RATE_EST;
+
+  const items = subs
+    .filter((s) => s.cycle !== 'yearly' || !s.billingMonth || Number(s.billingMonth) === m)
+    .map((s) => {
+      const day = Math.min(daysInMonth, Math.max(1, Number(s.billingDay) || 1));
+      const dateISO = `${monthKey}-${String(day).padStart(2, '0')}`;
+      const amountPEN = s.currency === 'USD' ? Math.round(s.amount * usdRate * 100) / 100 : s.amount;
+      const isPaid = Array.isArray(s.paidMonths) && s.paidMonths.includes(monthKey);
+      return {
+        ...s,
+        day,
+        dateISO,
+        amountPEN,
+        isPaid
+      };
+    });
+
+  const totalScheduledPEN = items.reduce((sum, item) => sum + item.amountPEN, 0);
+  const paidPEN = items.filter((i) => i.isPaid).reduce((sum, item) => sum + item.amountPEN, 0);
+  const remainingPEN = Math.max(0, totalScheduledPEN - paidPEN);
+
+  return {
+    monthKey,
+    daysInMonth,
+    items,
+    totalScheduledPEN,
+    paidPEN,
+    remainingPEN
+  };
 }
