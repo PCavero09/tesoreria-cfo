@@ -225,6 +225,7 @@
         </div>
         <input type="hidden" id="txAmount" value="0" />
         <input type="hidden" id="txDate" />
+        <input type="hidden" id="txEditId" value="" />
 
         <div class="cfo-inline-alert" id="txCfoAlert" hidden></div>
 
@@ -341,6 +342,20 @@
         <div style="width:40px"></div>
       </div>
       <div id="usersModalContent" class="form-stack"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Detalle / Acciones de Movimiento (Editar / Duplicar / Eliminar) -->
+  <div class="modal-backdrop" id="txDetailModal" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="txDetailTitle">
+      <div class="sheet-header">
+        <button type="button" class="btn-circle" data-close-modal="txDetailModal" aria-label="Cerrar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+        <h3 id="txDetailTitle">Movimiento</h3>
+        <div style="width:40px"></div>
+      </div>
+      <div id="txDetailContent" class="form-stack"></div>
     </div>
   </div>
 

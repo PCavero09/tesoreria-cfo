@@ -1891,3 +1891,40 @@ details.apple-disclosure summary {
   transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .bottom-fab-center:active { transform: scale(0.93); }
+
+/* ---------- v12: SHIMMER, SVG SPINNERS & ACTION SHEET ---------- */
+.tx-row-tap {
+  cursor: pointer;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.14s ease;
+}
+.tx-row-tap:active { transform: scale(0.985); }
+
+.skeleton-shimmer {
+  height: 54px;
+  border-radius: 16px;
+  background: linear-gradient(90deg, var(--surface-muted) 25%, var(--border) 50%, var(--surface-muted) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.3s infinite linear;
+}
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.sync-inline-msg {
+  font-size: 0.78rem;
+  padding: 8px 12px;
+  border-radius: 12px;
+  margin-top: 6px;
+}
+.sync-inline-msg.ok { background: var(--accent-soft); color: var(--accent); }
+.sync-inline-msg.err { background: var(--danger-soft); color: var(--danger); }
+
+.tcea-compare-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-muted);
+  margin: 10px 0 6px;
+}

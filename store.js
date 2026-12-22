@@ -41,6 +41,11 @@ export function createInitialState() {
     usdRate: USD_RATE_EST,
     emergencyGoal: 1000,
     fixedCommitmentsRemaining: 300,
+    categoryBudgets: {
+      Alimentación: 350,
+      'Transporte / Pasajes': 150,
+      'Gasto Hormiga': 100
+    },
     accounts: [
       {
         id: 'debit-main',
@@ -184,6 +189,7 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
     usdRate: USD_RATE_EST,
     emergencyGoal: 1000,
     fixedCommitmentsRemaining: 0,
+    categoryBudgets: {},
     accounts: [
       {
         id: 'debit-main',
@@ -263,6 +269,7 @@ export function loadState(username = 'pcavero', userMeta = null) {
       parsed.theme = 'light';
     }
     if (parsed.hideBalance === undefined) parsed.hideBalance = false;
+    if (!parsed.categoryBudgets) parsed.categoryBudgets = {};
     migratePeruAccounts(parsed, username);
     return parsed;
   } catch {
@@ -424,6 +431,11 @@ export function getMetrics(state) {
 
   const cancelledCards = credits.filter((c) => c.strategy === 'cancelled').length;
   const liquidationRemaining = credits.filter((c) => c.strategy === 'liquidate').length;
+  const liquidateDebtPEN = credits
+    .filter((c) => c.strategy === 'liquidate')
+    .reduce((s, c) => s + c.balance + (c.usdDebt || 0) * rate, 0);
+  // ~6.5% monthly combined revolving TCEA + seguro de desgravamen estimate on retail cards
+  const estMonthlyInterestSaved = +(liquidateDebtPEN * 0.065).toFixed(2);
 
   return {
     mainLiquid,
@@ -442,6 +454,8 @@ export function getMetrics(state) {
     ioUtilPct,
     cancelledCards,
     liquidationRemaining,
+    liquidateDebtPEN,
+    estMonthlyInterestSaved,
     netWorth: totalDebit - totalDebtPEN
   };
 }
@@ -523,6 +537,27 @@ export function applyTransaction(state, tx, username = 'pcavero') {
   state.transactions.unshift(newTx);
   saveState(state, username);
   return newTx;
+}
+
+export function updateTransaction(state, txId, updatedFields, username = 'pcavero') {
+  const removed = deleteTransaction(state, txId, username);
+  if (!removed) return null;
+  const merged = {
+    ...removed.tx,
+    ...updatedFields,
+    id: txId
+  };
+  delete merged._appliedDelta;
+  delete merged._paidPen;
+  delete merged._paidUsd;
+  const applied = applyTransaction(state, merged, username);
+  // Restore original list order
+  const latest = state.transactions.shift();
+  if (latest) {
+    state.transactions.splice(Math.min(removed.index, state.transactions.length), 0, latest);
+    saveState(state, username);
+  }
+  return applied;
 }
 
 export function deleteTransaction(state, txId, username = 'pcavero') {
