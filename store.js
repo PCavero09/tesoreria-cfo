@@ -315,6 +315,55 @@ export function formatPEN(num) {
   })}`;
 }
 
+export function maskAmount(formattedStr, hideBalance) {
+  return hideBalance ? 'S/ ••••' : formattedStr;
+}
+
+export function getMonthlySnapshot(state, yearMonth) {
+  const [yStr, mStr] = yearMonth.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr); // 1-12
+  const monthTx = state.transactions.filter((t) => String(t.date).startsWith(yearMonth));
+
+  const income = monthTx
+    .filter((t) => t.type === 'income')
+    .reduce((s, t) => s + t.amount, 0);
+  const expenses = monthTx
+    .filter((t) => t.type === 'expense')
+    .reduce((s, t) => s + t.amount, 0);
+  const balance = income - expenses;
+  const savingsRate = income > 0 ? Math.round((balance / income) * 100) : 0;
+
+  const now = new Date();
+  const isCurrentMonth = now.getFullYear() === y && now.getMonth() + 1 === m;
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const daysActive = isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth;
+
+  const dailyAvg = expenses / daysActive;
+  const weeklyAvg = dailyAvg * 7;
+
+  // Previous month comparison
+  const prevDate = new Date(y, m - 2, 1);
+  const prevYM = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+  const prevExpenses = state.transactions
+    .filter((t) => String(t.date).startsWith(prevYM) && t.type === 'expense')
+    .reduce((s, t) => s + t.amount, 0);
+
+  const vsPrevPct =
+    prevExpenses > 0 ? Math.round(((expenses - prevExpenses) / prevExpenses) * 100) : null;
+
+  return {
+    income,
+    expenses,
+    balance,
+    savingsRate,
+    daysActive,
+    dailyAvg,
+    weeklyAvg,
+    vsPrevPct
+  };
+}
+
 function daysUntilDueDay(dueDay, fromDate) {
   if (!dueDay) return 999;
   const today = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());

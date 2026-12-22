@@ -34,7 +34,9 @@ import {
   formatPEN,
   getCfoBriefing,
   getMetrics,
+  getMonthlySnapshot,
   loadState,
+  maskAmount,
   saveState,
   syncWithGist
 } from './store.js';
@@ -47,6 +49,7 @@ let numpadRaw = '';
 let txChannel = null;
 let toastTimer = null;
 let lastDeleted = null;
+let selectedMonth = todayISO().slice(0, 7);
 
 function loadFilters() {
   try {
@@ -790,69 +793,134 @@ function renderMovementFilters() {
 
 function renderDashboard() {
   const m = getMetrics(state);
-  const briefing = getCfoBriefing(state);
+  const snap = getMonthlySnapshot(state, selectedMonth);
+  const hide = state.hideBalance;
+  const mask = (v) => maskAmount(formatPEN(v), hide);
   const urgentCards = state.accounts.filter(
     (a) => a.kind === 'credit' && a.strategy !== 'cancelled' && a.balance > 0
   );
   const recentTx = state.transactions.slice(0, 5);
   const decCoveragePct = m.mainLiquid > 0 ? (m.urgentDecDebt / m.mainLiquid) * 100 : 0;
-  const maskClass = state.hideBalance ? 'balance-masked' : '';
+
+  const [sY, sM] = selectedMonth.split('-').map(Number);
+  const monthLabel = new Date(sY, sM - 1, 1).toLocaleDateString('es-PE', {
+    month: 'long',
+    year: 'numeric'
+  });
+
+  const savingsBadgeClass =
+    snap.savingsRate >= 20 ? 'badge-accent' : snap.savingsRate >= 0 ? 'badge-primary' : 'badge-danger';
+  const vsPrevText =
+    snap.vsPrevPct === null ? '—' : `${snap.vsPrevPct > 0 ? '+' : ''}${snap.vsPrevPct}%`;
+  const vsPrevSub = snap.vsPrevPct === null ? 'sin datos' : 'en gastos';
 
   return `
-    <div class="account-pills-row">
-      ${renderBankPills(maskClass)}
-      <button class="acc-pill" data-goto="cards">
-        <span class="acc-pill-dot" style="background:radial-gradient(circle at 30% 28%, #f87171, #b91c1c)">TC</span>
-        <span class="acc-pill-meta">
-          <span class="acc-pill-label">Deuda Total</span>
-          <span class="acc-pill-val ${maskClass}">${formatPEN(m.totalDebtPEN)}</span>
-        </span>
-      </button>
-      <button class="acc-pill" data-goto="cards">
-        <span class="acc-pill-dot" style="background:radial-gradient(circle at 30% 28%, #fbbf24, #b45309)">EF</span>
-        <span class="acc-pill-meta">
-          <span class="acc-pill-label">Emergencia</span>
-          <span class="acc-pill-val ${maskClass}">${formatPEN(m.emergencyFund)}</span>
-        </span>
-      </button>
-      <button class="acc-pill-add" id="pillAddAccount" aria-label="Nueva tarjeta o cuenta">
-        ${SVG.plus}
-      </button>
-    </div>
-
-    <section class="hero-balance">
-      <div style="display:inline-flex;align-items:center;gap:6px">
-        <span class="hero-label">Liquidez disponible</span>
-        <button type="button" id="togglePrivacyBtn" aria-label="Ocultar o mostrar saldo" style="background:none;border:none;color:var(--text-muted);cursor:pointer;display:grid;place-items:center;padding:3px">
-          ${state.hideBalance ? SVG.eyeOff : SVG.eye}
-        </button>
-      </div>
-      <div class="hero-amount ${maskClass}" data-count-to="${m.mainLiquid}">${formatPEN(m.mainLiquid)}</div>
-      <div class="hero-sub-pills">
-        <span class="badge badge-accent">Tope ${formatPEN(m.dailySafeCap)}/día</span>
-        <span class="badge ${briefing.level === 'danger' && m.urgentDecDebt > 0 ? 'badge-danger' : 'badge-neutral'}">
-          ${m.urgentDecDebt > 0 ? `Urgente Dic: ${formatPEN(m.urgentDecDebt)}` : `Libre real: ${formatPEN(m.freeCashAfterUrgent)}`}
-        </span>
+    <!-- Patrimonio Neto Hero Card (Matching Reference) -->
+    <section class="patrimonio-card">
+      <div class="patrimonio-label">Patrimonio neto</div>
+      <div class="patrimonio-amount" ${hide ? '' : `data-count-to="${m.netWorth}"`}>${mask(m.netWorth)}</div>
+      <div class="patrimonio-cols">
+        <div>
+          <div class="patrimonio-col-label">Disponible</div>
+          <div class="patrimonio-col-val">${mask(m.mainLiquid)}</div>
+        </div>
+        <div>
+          <div class="patrimonio-col-label">Activos</div>
+          <div class="patrimonio-col-val">${mask(m.totalDebit)}</div>
+        </div>
+        <div>
+          <div class="patrimonio-col-label">Deudas</div>
+          <div class="patrimonio-col-val text-danger">${mask(m.totalDebtPEN)}</div>
+        </div>
       </div>
     </section>
 
+    <!-- 4 Action Tiles (Gasto, Ingreso, Transferir, Apuntar) -->
     <section class="quick-actions-grid">
-      <button class="qa-tile primary" id="qaAddExpense">
-        ${SVG.plus}
-        <span>Registrar</span>
+      <button class="qa-tile" id="qaAddExpense">
+        <span class="action-tile-circle atc-red">${SVG.expense}</span>
+        <span>Gasto</span>
       </button>
-      <button class="qa-tile" id="qaWallet">
-        ${SVG.send}
-        <span>Yape · Plin</span>
+      <button class="qa-tile" id="qaAddIncome">
+        <span class="action-tile-circle atc-green">${SVG.income}</span>
+        <span>Ingreso</span>
       </button>
       <button class="qa-tile" id="qaMove">
-        ${SVG.swap}
-        <span>Mover</span>
+        <span class="action-tile-circle atc-blue">${SVG.swap}</span>
+        <span>Transferir</span>
       </button>
-      <button class="qa-tile" id="qaPayCard">
-        ${SVG.card}
-        <span>Pagar TC</span>
+      <button class="qa-tile" id="qaWallet">
+        <span class="action-tile-circle atc-neutral">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </span>
+        <span>Apuntar</span>
       </button>
+    </section>
+
+    <!-- Month Switcher (< Diciembre de 2026 >) -->
+    <div class="month-switcher">
+      <button type="button" class="month-arrow" id="prevMonthBtn" aria-label="Mes anterior">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <span class="month-label">${monthLabel}</span>
+      <button type="button" class="month-arrow" id="nextMonthBtn" aria-label="Mes siguiente">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+    </div>
+
+    <!-- Monthly Income / Expense & Balance Pill -->
+    <section class="summary-2col">
+      <div class="summary-box">
+        <div class="summary-box-label">Ingresos</div>
+        <div class="summary-box-val text-accent">${mask(snap.income)}</div>
+      </div>
+      <div class="summary-box">
+        <div class="summary-box-label">Gastos</div>
+        <div class="summary-box-val text-danger">${mask(snap.expenses)}</div>
+      </div>
+    </section>
+
+    <section class="balance-pill-card">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="font-size:0.88rem;font-weight:600">Balance del mes</span>
+        <span class="badge ${savingsBadgeClass}">${snap.savingsRate >= 0 ? `Ahorras ${snap.savingsRate}%` : `Déficit ${Math.abs(snap.savingsRate)}%`}</span>
+      </div>
+      <div class="mono ${snap.balance >= 0 ? 'text-accent' : 'text-danger'}" style="font-size:1.08rem;font-weight:700">
+        ${mask(snap.balance)}
+      </div>
+    </section>
+
+    <!-- 3-Column Averages -->
+    <section class="avg-3col">
+      <div class="avg-box">
+        <div class="avg-label">Prom. diario</div>
+        <div class="avg-val">${mask(snap.dailyAvg)}</div>
+        <div class="avg-sub">${snap.daysActive} días</div>
+      </div>
+      <div class="avg-box">
+        <div class="avg-label">Prom. semanal</div>
+        <div class="avg-val">${mask(snap.weeklyAvg)}</div>
+        <div class="avg-sub">7 días</div>
+      </div>
+      <div class="avg-box">
+        <div class="avg-label">vs mes anterior</div>
+        <div class="avg-val">${vsPrevText}</div>
+        <div class="avg-sub">${vsPrevSub}</div>
+      </div>
+    </section>
+
+    <!-- CUENTAS (Scotiabank, Interbank, BCP + Yape/Plin) -->
+    <section>
+      <div class="section-header">
+        <h3 class="section-title" style="font-size:0.8rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted)">Cuentas</h3>
+        <button class="pill-link" data-goto="cards">Ver todas</button>
+      </div>
+      <div class="account-pills-row">
+        ${renderBankPills(hide ? 'balance-masked' : '')}
+        <button class="acc-pill-add" id="pillAddAccount" aria-label="Nueva tarjeta o cuenta">
+          ${SVG.plus}
+        </button>
+      </div>
     </section>
 
     ${renderWalletsCard()}
@@ -860,12 +928,12 @@ function renderDashboard() {
     <section class="card">
       ${renderBulletGraph({
         title: 'Compromiso Urgente vs. Liquidez',
-        valueLabel: `${formatPEN(m.urgentDecDebt)} / ${formatPEN(m.mainLiquid)}`,
+        valueLabel: `${mask(m.urgentDecDebt)} / ${mask(m.mainLiquid)}`,
         fillPct: decCoveragePct,
         targetPct: 70,
         safeZonePct: 70,
         color: decCoveragePct > 75 ? 'var(--danger)' : 'var(--primary)',
-        leftLegend: `Caja libre tras pago: ${formatPEN(Math.max(0, m.mainLiquid - m.urgentDecDebt))}`,
+        leftLegend: `Tope diario seguro: ${mask(m.dailySafeCap)}/día`,
         rightLegend: 'Límite prudente 70%'
       })}
     </section>
@@ -876,7 +944,7 @@ function renderDashboard() {
         <button class="pill-link" data-goto="transactions">Ver todos</button>
       </div>
       <div class="list-stack">
-        ${recentTx.length ? recentTx.map(renderTxRow).join('') : `<p class="kpi-sub">Sin movimientos aún. Toca + Registrar para empezar.</p>`}
+        ${recentTx.length ? recentTx.map(renderTxRow).join('') : `<p class="kpi-sub">Sin movimientos aún. Toca + para empezar.</p>`}
       </div>
     </section>
 
@@ -902,13 +970,13 @@ function renderDashboard() {
                         <div class="tx-left">
                           <div class="tx-icon" style="background:var(--danger-soft);color:var(--danger)">${SVG.card}</div>
                           <div class="tx-meta">
-                            <div class="tx-desc">${c.name.replace('Tarjeta ', '')} ${badge}</div>
+                            <div class="tx-desc">${esc(c.name.replace('Tarjeta ', ''))} ${badge}</div>
                             <div class="tx-sub">Día ${c.dueDay || '-'}</div>
                           </div>
                         </div>
                         <div class="tx-right">
                           <div style="text-align:right">
-                            <div class="tx-amount text-danger">${formatPEN(totalPEN)}</div>
+                            <div class="tx-amount text-danger">${mask(totalPEN)}</div>
                             ${c.usdDebt ? `<div class="tx-sub mono">+$${c.usdDebt.toFixed(2)}</div>` : ''}
                           </div>
                           <button class="btn btn-sm btn-ink" data-quick-pay="${c.id}">Pagar</button>
@@ -1787,17 +1855,54 @@ function render() {
   applyTheme(state.theme, false);
   updateSyncStatusUI();
 
+  const firstName = (session?.displayName || session?.username || 'Paolo').split(' ')[0];
+  viewTitle.textContent =
+    currentView === 'dashboard' ? `Hola, ${firstName}` : VIEW_TITLES[currentView] || 'Mi Wallet';
+
+  const privBtn = document.getElementById('topbarPrivacyBtn');
+  if (privBtn) privBtn.innerHTML = state.hideBalance ? SVG.eyeOff : SVG.eye;
+
+  const bellDot = document.getElementById('bellDot');
+  if (bellDot) bellDot.hidden = getMetrics(state).urgentDecDebt <= 0;
+
   if (currentView === 'dashboard') viewContainer.innerHTML = renderDashboard();
   else if (currentView === 'transactions') viewContainer.innerHTML = renderTransactions();
   else if (currentView === 'cards') viewContainer.innerHTML = renderCards();
-  else if (currentView === 'cfo') viewContainer.innerHTML = renderCFO();
-  else if (currentView === 'reports') viewContainer.innerHTML = renderReports();
+  else if (currentView === 'cfo') {
+    viewContainer.innerHTML = `
+      <div class="segmented" style="margin-bottom:4px">
+        <button type="button" class="seg-btn active" data-goto="cfo">Auditor CFO</button>
+        <button type="button" class="seg-btn" data-goto="reports">Reportes & Ajustes</button>
+      </div>
+      ${renderCFO()}
+    `;
+  } else if (currentView === 'reports') {
+    viewContainer.innerHTML = `
+      <div class="segmented" style="margin-bottom:4px">
+        <button type="button" class="seg-btn" data-goto="cfo">Auditor CFO</button>
+        <button type="button" class="seg-btn active" data-goto="reports">Reportes & Ajustes</button>
+      </div>
+      ${renderReports()}
+    `;
+  }
 
   animateCounters();
   bindViewEvents();
 }
 
 function bindViewEvents() {
+  const shiftMonth = (delta) => {
+    const [y, m] = selectedMonth.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    selectedMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    haptic();
+    render();
+  };
+  const prevBtn = document.getElementById('prevMonthBtn');
+  if (prevBtn) prevBtn.onclick = () => shiftMonth(-1);
+  const nextBtn = document.getElementById('nextMonthBtn');
+  if (nextBtn) nextBtn.onclick = () => shiftMonth(1);
+
   const togglePrivacyBtn = document.getElementById('togglePrivacyBtn');
   if (togglePrivacyBtn) {
     togglePrivacyBtn.onclick = () => {
@@ -2221,8 +2326,31 @@ if (userMenuBtn) userMenuBtn.onclick = () => openUsersModal();
 const desktopUsersBtn = document.getElementById('desktopUsersBtn');
 if (desktopUsersBtn) desktopUsersBtn.onclick = () => openUsersModal();
 
-const settingsShortcutBtn = document.getElementById('settingsShortcutBtn');
-if (settingsShortcutBtn) settingsShortcutBtn.onclick = () => switchView('reports');
+const topbarPrivacyBtn = document.getElementById('topbarPrivacyBtn');
+if (topbarPrivacyBtn) {
+  topbarPrivacyBtn.onclick = () => {
+    state.hideBalance = !state.hideBalance;
+    saveState(state, activeUser());
+    haptic();
+    render();
+  };
+}
+
+const topbarBoltBtn = document.getElementById('topbarBoltBtn');
+if (topbarBoltBtn) {
+  topbarBoltBtn.onclick = () => {
+    const w =
+      state.accounts.find((a) => isOperating(a) && a.wallet === 'yape') ||
+      state.accounts.find((a) => isOperating(a) && a.wallet);
+    openTxModal('expense', { accountId: w ? w.id : undefined, p2p: true });
+  };
+}
+
+const topbarAlertBtn = document.getElementById('topbarAlertBtn');
+if (topbarAlertBtn) topbarAlertBtn.onclick = () => switchView('cfo');
+
+const mobileFabBtn = document.getElementById('mobileFabBtn');
+if (mobileFabBtn) mobileFabBtn.onclick = () => openTxModal('expense');
 
 document.getElementById('themeToggleBtn').onclick = () => {
   const next = resolveTheme(state.theme) === 'light' ? 'dark' : 'light';
