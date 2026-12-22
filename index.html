@@ -47,7 +47,7 @@
       </div>
 
       <h1 class="auth-title">Mi Wallet</h1>
-      <p class="auth-sub">Tu bóveda financiera personal</p>
+      <p class="auth-sub">Tu dinero claro, en un solo lugar</p>
 
       <div class="auth-user-chips" id="authUserChips"></div>
 
@@ -67,7 +67,7 @@
         </div>
 
         <button type="submit" class="btn btn-ink btn-full plasma-auth-btn" id="authSubmitBtn">
-          Desbloquear Bóveda
+          Entrar
         </button>
       </form>
     </div>
@@ -90,11 +90,11 @@
       <nav class="nav-list">
         <button class="nav-item active" data-view="dashboard">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>
-          <span>Billetera</span>
+          <span>Inicio</span>
         </button>
         <button class="nav-item" data-view="cfo">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7z"/></svg>
-          <span>Auditor CFO</span>
+          <span>Asesor</span>
         </button>
         <button class="nav-item" data-view="transactions">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>
@@ -110,7 +110,7 @@
         </button>
         <button class="nav-item" data-view="reports">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>Reportes & Ajustes</span>
+          <span>Resumen y Ajustes</span>
         </button>
       </nav>
 
@@ -136,7 +136,7 @@
           <button class="btn-icon-clean" id="topbarBoltBtn" aria-label="Apuntar rápido Yape o Plin">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           </button>
-          <button class="btn-icon-clean" id="topbarAlertBtn" aria-label="Alertas y Auditor CFO">
+          <button class="btn-icon-clean" id="topbarAlertBtn" aria-label="Alertas y Asesor">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span class="bell-dot" id="bellDot" hidden></span>
           </button>
@@ -183,7 +183,7 @@
       </div>
 
       <div style="text-align:center">
-        <span class="rate-pill" id="txRatePill">1 día mozo = S/ 100.00</span>
+        <span class="rate-pill" id="txRatePill">Meta diaria: S/ 100.00</span>
       </div>
 
       <form id="txForm" class="form-stack">
@@ -197,7 +197,7 @@
         <div class="amount-box">
           <div style="min-width:0;flex:1">
             <div class="amount-display" id="numpadDisplay">0.00</div>
-            <div class="amount-sub" id="txAccountBalanceHint">Monto en Soles (PEN)</div>
+            <div class="amount-sub" id="txAccountBalanceHint">Monto en Soles (S/)</div>
           </div>
           <select id="txAccount" class="account-inline-select" aria-label="Cuenta"></select>
         </div>

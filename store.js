@@ -207,7 +207,7 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
       },
       {
         id: 'debit-emergency',
-        name: 'Bóveda de Emergencia',
+        name: 'Ahorro de Emergencia',
         kind: 'debit',
         balance: 0,
         limit: 0,
@@ -620,15 +620,15 @@ export function evaluatePurchase(state, itemName, amount) {
   if (remainingAfterUrgent < 120) {
     verdict = 'RECHAZADO';
     cssClass = 'rejected';
-    reason = `Compromete tu liquidez operativa tras cubrir pagos urgentes y reserva fija (${formatPEN(m.fixedReserve)}). Te dejaría solo ${formatPEN(Math.max(0, remainingAfterUrgent))} libres.`;
+    reason = `Afecta tu efectivo disponible después de pagos próximos y dinero reservado (${formatPEN(m.fixedReserve)}). Te quedaría solo ${formatPEN(Math.max(0, remainingAfterUrgent))} libre.`;
   } else if (activeLiquidationDebt > 0 && amount > m.dailySafeCap * 1.5) {
-    verdict = 'DIFERIR 48 HORAS';
+    verdict = 'ESPERAR 48 HORAS';
     cssClass = 'defer';
-    reason = `Aún tienes ${formatPEN(activeLiquidationDebt)} en tarjetas por cancelar. El gasto excede 1.5x tu tope diario (${formatPEN(m.dailySafeCap)}/día). Espera 48h antes de decidir.`;
+    reason = `Aún tienes ${formatPEN(activeLiquidationDebt)} en tarjetas por cerrar. Este gasto supera 1.5x tu límite diario (${formatPEN(m.dailySafeCap)}/día). Espera 48h antes de decidir.`;
   } else {
     verdict = 'APROBADO';
     cssClass = 'approved';
-    reason = `No compromete tus pagos ni tu reserva fija. Tu caja libre queda en ${formatPEN(remainingAfterUrgent)}.`;
+    reason = `No afecta tus pagos ni tu dinero reservado. Te quedan ${formatPEN(remainingAfterUrgent)} libres.`;
   }
 
   return {
