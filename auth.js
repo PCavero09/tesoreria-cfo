@@ -1,6 +1,24 @@
 const USERS_KEY = 'cfo_plasma_users_v1';
 const SESSION_KEY = 'cfo_plasma_session_v1';
 const SALT = 'plasma_cfo_peru_2026_v1';
+const AUTH_VERSION = 2;
+const PCAVERO_PASSWORD_HASH = '99206829ab7189897844a556f5e942d5c7a87043daa4c251fdb96b1f470dbd8c';
+const OLD_DEFAULT_HASH = '0a8152b5f8958bfea1dc3f9ec2f2eaee0e0418a6c19635a1e70bdbfc93e7d73f';
+
+let inMemorySession = null;
+
+function clearStoredSession() {
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 // Deterministic SHA-256 hash using Web Crypto API (with fallback if non-secure context)
 export async function hashSecret(secret) {
@@ -26,26 +44,39 @@ export async function ensureUsersInitialized() {
     const raw = localStorage.getItem(USERS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const pcavero = parsed.find((u) => u && u.username === 'pcavero');
+        if (
+          pcavero &&
+          pcavero.authVersion !== AUTH_VERSION &&
+          (pcavero.isDefaultSecret === true || pcavero.passwordHash === OLD_DEFAULT_HASH)
+        ) {
+          pcavero.passwordHash = PCAVERO_PASSWORD_HASH;
+          pcavero.isDefaultSecret = false;
+          pcavero.authVersion = AUTH_VERSION;
+          saveUsers(parsed);
+        }
+        return parsed;
+      }
     }
   } catch {
     // re-init below
   }
 
-  const defaultHash = await hashSecret('1234');
   const initialUsers = [
     {
       username: 'pcavero',
       displayName: 'Paolo Cavero',
       role: 'admin',
-      passwordHash: defaultHash,
-      isDefaultSecret: true,
+      passwordHash: PCAVERO_PASSWORD_HASH,
+      isDefaultSecret: false,
+      authVersion: AUTH_VERSION,
       currency: 'PEN',
       active: true,
       createdAt: new Date().toISOString()
     }
   ];
-  localStorage.setItem(USERS_KEY, JSON.stringify(initialUsers));
+  saveUsers(initialUsers);
   return initialUsers;
 }
 
@@ -62,15 +93,11 @@ export function saveUsers(users) {
 }
 
 export function getCurrentSession() {
-  try {
-    const s = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
-    return s ? JSON.parse(s) : null;
-  } catch {
-    return null;
-  }
+  clearStoredSession();
+  return null;
 }
 
-export async function loginUser(usernameInput, secretInput, remember = true) {
+export async function loginUser(usernameInput, secretInput) {
   const cleanUser = String(usernameInput || '')
     .trim()
     .toLowerCase()
@@ -94,9 +121,8 @@ export async function loginUser(usernameInput, secretInput, remember = true) {
     role: user.role,
     loggedAt: new Date().toISOString()
   };
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  if (remember) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  else localStorage.removeItem(SESSION_KEY);
+  clearStoredSession();
+  inMemorySession = session;
   return { ok: true, user: session };
 }
 
@@ -121,7 +147,7 @@ export function isUsernameAvailable(raw) {
   };
 }
 
-export async function registerUser({ username, displayName, secret, initialBalance = 0, remember = true }) {
+export async function registerUser({ username, displayName, secret, currency = 'PEN', initialBalance = 0 }) {
   const clean = normalizeUsername(username);
   if (clean.length < 3) {
     return { ok: false, error: 'Usuario: mín. 3 caracteres.' };
@@ -146,7 +172,8 @@ export async function registerUser({ username, displayName, secret, initialBalan
     role: 'user',
     passwordHash,
     isDefaultSecret: false,
-    currency: 'PEN',
+    authVersion: AUTH_VERSION,
+    currency: currency === 'USD' ? 'USD' : 'PEN',
     active: true,
     initialBalance: Math.max(0, Number(initialBalance) || 0),
     createdAt: new Date().toISOString()
@@ -160,15 +187,14 @@ export async function registerUser({ username, displayName, secret, initialBalan
     role: newUser.role,
     loggedAt: new Date().toISOString()
   };
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  if (remember) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  else localStorage.removeItem(SESSION_KEY);
+  clearStoredSession();
+  inMemorySession = session;
   return { ok: true, user: session, userObj: newUser };
 }
 
 export function logoutUser() {
-  sessionStorage.removeItem(SESSION_KEY);
-  localStorage.removeItem(SESSION_KEY);
+  inMemorySession = null;
+  clearStoredSession();
 }
 
 export async function createUserByAdmin(adminSession, { username, displayName, secret, role = 'user', initialBalance = 0 }) {
@@ -219,6 +245,7 @@ export async function updatePassword(username, newSecret) {
   if (!user) throw new Error('Usuario no existe.');
   user.passwordHash = await hashSecret(newSecret);
   user.isDefaultSecret = false;
+  user.authVersion = AUTH_VERSION;
   saveUsers(users);
 }
 

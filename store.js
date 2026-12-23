@@ -1,4 +1,4 @@
-import { isOperating } from './peru.js?v=19';
+import { isOperating } from './peru.js?v=20';
 
 const LEGACY_STORAGE_KEY = 'cfo_tesoreria_pro_v1';
 
@@ -43,11 +43,44 @@ export function createDefaultRadarAlerts() {
   };
 }
 
+export const VALID_ACCENTS = ['blue', 'emerald', 'indigo', 'slate', 'coral'];
+
+const PROTECTED_CATEGORIES = {
+  expense: 'Otros',
+  income: 'Otros ingresos'
+};
+
+function normalizeCustomCategories(raw) {
+  const baseExpense = [...CATEGORIES.expense];
+  const baseIncome = [...CATEGORIES.income];
+  const exp =
+    Array.isArray(raw?.expense) && raw.expense.length > 0
+      ? raw.expense.map((c) => String(c || '').trim()).filter(Boolean)
+      : baseExpense;
+  const inc =
+    Array.isArray(raw?.income) && raw.income.length > 0
+      ? raw.income.map((c) => String(c || '').trim()).filter(Boolean)
+      : baseIncome;
+  return {
+    expense: exp.length > 0 ? exp : baseExpense,
+    income: inc.length > 0 ? inc : baseIncome
+  };
+}
+
 export function createInitialState() {
   return {
     version: 7,
     peruV7: true,
     theme: 'light',
+    currency: 'PEN',
+    accent: 'blue',
+    enableWallets: true,
+    dailyWorkRef: 100,
+    onboardingDismissed: true,
+    customCategories: {
+      expense: [...CATEGORIES.expense],
+      income: [...CATEGORIES.income]
+    },
     hideBalance: false,
     updatedAt: new Date().toISOString(),
     usdRate: USD_RATE_EST,
@@ -193,12 +226,21 @@ export function createInitialState() {
   };
 }
 
-export function createBlankUserState(displayName = 'Usuario', initialBalance = 0) {
+export function createBlankUserState(displayName = 'Usuario', initialBalance = 0, currency = 'PEN') {
   const bal = Number(initialBalance) || 0;
   return {
     version: 7,
     peruV7: true,
     theme: 'light',
+    currency: currency === 'USD' ? 'USD' : 'PEN',
+    accent: 'blue',
+    enableWallets: true,
+    dailyWorkRef: 0,
+    onboardingDismissed: false,
+    customCategories: {
+      expense: [...CATEGORIES.expense],
+      income: [...CATEGORIES.income]
+    },
     hideBalance: false,
     updatedAt: new Date().toISOString(),
     usdRate: USD_RATE_EST,
@@ -269,13 +311,23 @@ export function loadState(username = 'pcavero', userMeta = null) {
       const fresh =
         username === 'pcavero'
           ? createInitialState()
-          : createBlankUserState(userMeta?.displayName || username, userMeta?.initialBalance || 0);
+          : createBlankUserState(
+              userMeta?.displayName || username,
+              userMeta?.initialBalance || 0,
+              userMeta?.currency || 'PEN'
+            );
       localStorage.setItem(key, JSON.stringify(fresh));
       return fresh;
     }
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.accounts)) {
-      return username === 'pcavero' ? createInitialState() : createBlankUserState();
+      return username === 'pcavero'
+        ? createInitialState()
+        : createBlankUserState(
+            userMeta?.displayName || username,
+            userMeta?.initialBalance || 0,
+            userMeta?.currency || 'PEN'
+          );
     }
     if (parsed.emergencyGoal === undefined) parsed.emergencyGoal = 1000;
     if (parsed.fixedCommitmentsRemaining === undefined) {
@@ -286,6 +338,30 @@ export function loadState(username = 'pcavero', userMeta = null) {
       parsed.miWalletV10 = true;
       parsed.theme = 'light';
     }
+    if (parsed.currency !== 'USD' && parsed.currency !== 'PEN') {
+      parsed.currency = userMeta?.currency === 'USD' ? 'USD' : 'PEN';
+    }
+    if (!VALID_ACCENTS.includes(parsed.accent)) {
+      parsed.accent = 'blue';
+    }
+    if (typeof parsed.enableWallets !== 'boolean') {
+      parsed.enableWallets = true;
+    }
+    if (
+      parsed.dailyWorkRef === undefined ||
+      parsed.dailyWorkRef === null ||
+      parsed.dailyWorkRef === '' ||
+      !Number.isFinite(Number(parsed.dailyWorkRef)) ||
+      Number(parsed.dailyWorkRef) < 0
+    ) {
+      parsed.dailyWorkRef = username === 'pcavero' ? 100 : 0;
+    } else {
+      parsed.dailyWorkRef = Number(parsed.dailyWorkRef);
+    }
+    if (typeof parsed.onboardingDismissed !== 'boolean') {
+      parsed.onboardingDismissed = username === 'pcavero';
+    }
+    parsed.customCategories = normalizeCustomCategories(parsed.customCategories);
     if (parsed.hideBalance === undefined) parsed.hideBalance = false;
     if (!parsed.categoryBudgets) parsed.categoryBudgets = {};
     if (!Array.isArray(parsed.subscriptions)) parsed.subscriptions = [];
@@ -304,7 +380,13 @@ export function loadState(username = 'pcavero', userMeta = null) {
     migratePeruAccounts(parsed, username);
     return parsed;
   } catch {
-    return username === 'pcavero' ? createInitialState() : createBlankUserState();
+    return username === 'pcavero'
+      ? createInitialState()
+      : createBlankUserState(
+          userMeta?.displayName || username,
+          userMeta?.initialBalance || 0,
+          userMeta?.currency || 'PEN'
+        );
   }
 }
 
@@ -345,6 +427,18 @@ export function saveState(state, username = 'pcavero') {
   }
 }
 
+export function currencySymbol(state) {
+  return state?.currency === 'USD' ? '$' : 'S/';
+}
+
+export function formatMoney(num, state) {
+  const val = Number(num) || 0;
+  return `${currencySymbol(state)} ${val.toLocaleString('es-PE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`;
+}
+
 export function formatPEN(num) {
   const val = Number(num) || 0;
   return `S/ ${val.toLocaleString('es-PE', {
@@ -353,8 +447,105 @@ export function formatPEN(num) {
   })}`;
 }
 
-export function maskAmount(formattedStr, hideBalance) {
-  return hideBalance ? 'S/ ••••' : formattedStr;
+export function maskAmount(formattedStr, hideBalance, state) {
+  return hideBalance ? `${currencySymbol(state)} ••••` : formattedStr;
+}
+
+export function getCategoriesFor(state, type) {
+  if (type === 'expense' || type === 'income') {
+    const custom = state?.customCategories?.[type];
+    if (Array.isArray(custom) && custom.length > 0) {
+      return custom;
+    }
+    return CATEGORIES[type];
+  }
+  return CATEGORIES[type] || [];
+}
+
+export function updatePreferences(state, patch = {}, username = 'pcavero') {
+  if (!state || typeof state !== 'object') return state;
+  if (patch && typeof patch === 'object') {
+    if (patch.currency === 'PEN' || patch.currency === 'USD') {
+      state.currency = patch.currency;
+    }
+    if (patch.usdRate !== undefined) {
+      const rate = Number(patch.usdRate);
+      if (Number.isFinite(rate) && rate > 0) {
+        state.usdRate = Math.round(rate * 10000) / 10000;
+      }
+    }
+    if (typeof patch.accent === 'string' && VALID_ACCENTS.includes(patch.accent)) {
+      state.accent = patch.accent;
+    }
+    if (typeof patch.enableWallets === 'boolean') {
+      state.enableWallets = patch.enableWallets;
+    }
+    if (patch.emergencyGoal !== undefined) {
+      const goal = Number(patch.emergencyGoal);
+      if (Number.isFinite(goal) && goal >= 0) {
+        state.emergencyGoal = Math.round(goal * 100) / 100;
+      }
+    }
+    if (patch.dailyWorkRef !== undefined) {
+      const ref = Number(patch.dailyWorkRef);
+      if (Number.isFinite(ref) && ref >= 0) {
+        state.dailyWorkRef = Math.round(ref * 100) / 100;
+      }
+    }
+    if (typeof patch.onboardingDismissed === 'boolean') {
+      state.onboardingDismissed = patch.onboardingDismissed;
+    }
+  }
+  saveState(state, username);
+  return state;
+}
+
+export function addCustomCategory(state, type, name, username = 'pcavero') {
+  if (type !== 'expense' && type !== 'income') {
+    return { ok: false, reason: 'Tipo de categoría inválido.' };
+  }
+  const trimmed = String(name || '').trim();
+  if (!trimmed) {
+    return { ok: false, reason: 'Escribe un nombre de categoría.' };
+  }
+  state.customCategories = normalizeCustomCategories(state.customCategories);
+  const list = state.customCategories[type];
+  const lower = trimmed.toLowerCase();
+  if (list.some((c) => c.toLowerCase() === lower)) {
+    return { ok: false, reason: 'Esa categoría ya existe.' };
+  }
+  const protectedName = PROTECTED_CATEGORIES[type];
+  const insertIdx = list.findIndex((c) => c.toLowerCase() === protectedName.toLowerCase());
+  if (insertIdx >= 0) {
+    list.splice(insertIdx, 0, trimmed);
+  } else {
+    list.push(trimmed);
+  }
+  saveState(state, username);
+  return { ok: true, categories: [...list] };
+}
+
+export function removeCustomCategory(state, type, name, username = 'pcavero') {
+  if (type !== 'expense' && type !== 'income') {
+    return { ok: false, reason: 'Tipo de categoría inválido.' };
+  }
+  const trimmed = String(name || '').trim();
+  state.customCategories = normalizeCustomCategories(state.customCategories);
+  const list = state.customCategories[type];
+  const protectedName = PROTECTED_CATEGORIES[type];
+  if (trimmed.toLowerCase() === protectedName.toLowerCase()) {
+    return { ok: false, reason: `No puedes eliminar "${protectedName}".` };
+  }
+  const idx = list.findIndex((c) => c.toLowerCase() === trimmed.toLowerCase());
+  if (idx === -1) {
+    return { ok: false, reason: 'Categoría no encontrada.' };
+  }
+  if (list.length <= 1) {
+    return { ok: false, reason: 'Debe quedar al menos una categoría.' };
+  }
+  list.splice(idx, 1);
+  saveState(state, username);
+  return { ok: true, categories: [...list] };
 }
 
 export function getMonthlySnapshot(state, yearMonth) {
@@ -1169,7 +1360,8 @@ export function deleteTransaction(state, txId, username = 'pcavero') {
 
 export function evaluatePurchase(state, itemName, amount) {
   const m = getMetrics(state);
-  const mozoDays = amount / 100;
+  const rawDailyRef = Number(state?.dailyWorkRef);
+  const mozoDays = Number.isFinite(rawDailyRef) && rawDailyRef > 0 ? amount / rawDailyRef : 0;
   const remainingAfterUrgent = m.freeCashAfterUrgent - amount;
   const activeLiquidationDebt = state.accounts
     .filter((a) => a.kind === 'credit' && a.strategy === 'liquidate')
@@ -1184,15 +1376,15 @@ export function evaluatePurchase(state, itemName, amount) {
   if (remainingAfterUrgent < 120) {
     verdict = 'Mejor no';
     cssClass = 'rejected';
-    reason = `Solo quedarían ${formatPEN(Math.max(0, remainingAfterUrgent))} libres tras pagos y reserva.`;
+    reason = `Solo quedarían ${formatMoney(Math.max(0, remainingAfterUrgent), state)} libres tras pagos y reserva.`;
   } else if (activeLiquidationDebt > 0 && amount > m.dailySafeCap * 1.5) {
     verdict = 'Espera 48h';
     cssClass = 'defer';
-    reason = `Supera tu tope (${formatPEN(m.dailySafeCap)}/día) y tienes ${formatPEN(activeLiquidationDebt)} por cerrar.`;
+    reason = `Supera tu tope (${formatMoney(m.dailySafeCap, state)}/día) y tienes ${formatMoney(activeLiquidationDebt, state)} por cerrar.`;
   } else {
     verdict = 'Sí puedes';
     cssClass = 'approved';
-    reason = `Quedan ${formatPEN(remainingAfterUrgent)} libres sin afectar tus pagos.`;
+    reason = `Quedan ${formatMoney(remainingAfterUrgent, state)} libres sin afectar tus pagos.`;
   }
 
   return {

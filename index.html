@@ -10,24 +10,24 @@
   <script>
     (function () {
       try {
-        var sess = sessionStorage.getItem('cfo_plasma_session_v1') || localStorage.getItem('cfo_plasma_session_v1');
-        var uname = sess ? (JSON.parse(sess).username || 'pcavero') : 'pcavero';
-        var raw = localStorage.getItem('cfo_vault_' + uname) || localStorage.getItem('cfo_tesoreria_pro_v1');
-        var pref = raw ? (JSON.parse(raw).theme || 'light') : 'light';
+        var pref = localStorage.getItem('cfo_ui_theme') || 'light';
         var resolved = pref === 'system'
           ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
           : pref;
         document.documentElement.setAttribute('data-theme', resolved);
+        var accent = localStorage.getItem('cfo_ui_accent') || 'blue';
+        document.documentElement.setAttribute('data-accent', accent);
         var meta = document.getElementById('metaThemeColor');
         if (meta) meta.setAttribute('content', resolved === 'light' ? '#ffffff' : '#090a0e');
       } catch (e) {
         document.documentElement.setAttribute('data-theme', 'light');
+        document.documentElement.setAttribute('data-accent', 'blue');
       }
     })();
   </script>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=19" />
+  <link rel="stylesheet" href="./styles.css?v=20" />
 </head>
 <body>
   <!-- PRO AUTH GATE (LOGIN + CREAR CUENTA) -->
@@ -57,8 +57,6 @@
 
       <!-- TAB 1: INICIAR SESIÓN -->
       <div id="authLoginPane">
-        <div class="auth-user-chips" id="authUserChips"></div>
-
         <form id="authForm" class="form-stack" autocomplete="on">
           <label class="auth-field">
             <span class="auth-label">Usuario</span>
@@ -77,16 +75,8 @@
             </div>
           </label>
 
-          <div class="auth-row-meta">
-            <label class="auth-check">
-              <input type="checkbox" id="authRemember" checked />
-              <span>Recordarme</span>
-            </label>
+          <div class="auth-row-meta auth-row-end">
             <button type="button" class="auth-link-btn" id="authGoRegisterBtn">¿Sin cuenta?</button>
-          </div>
-
-          <div id="authFirstHint" class="auth-hint-pill" hidden>
-            Demo: <strong>@pcavero</strong> · PIN <strong>1234</strong>
           </div>
 
           <div id="authErrorMsg" class="auth-inline-error" role="alert" hidden></div>
@@ -104,7 +94,7 @@
             <span class="auth-label">Nombre</span>
             <div class="plasma-input-wrap">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-              <input type="text" id="regDisplayName" required placeholder="Ej. Paolo Cavero" maxlength="40" autocomplete="name" />
+              <input type="text" id="regDisplayName" required placeholder="Tu nombre" maxlength="40" autocomplete="name" />
             </div>
           </label>
 
@@ -115,7 +105,7 @@
             </div>
             <div class="plasma-input-wrap">
               <span class="plasma-prefix">@</span>
-              <input type="text" id="regUsername" required placeholder="paolo" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" />
+              <input type="text" id="regUsername" required placeholder="tu_usuario" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" />
             </div>
           </label>
 
@@ -145,13 +135,25 @@
             </div>
           </label>
 
-          <label class="auth-field">
-            <span class="auth-label">Saldo inicial (opcional)</span>
-            <div class="plasma-input-wrap">
-              <span class="plasma-prefix">S/</span>
-              <input type="text" id="regInitialBalance" inputmode="decimal" placeholder="0.00" autocomplete="off" />
-            </div>
-          </label>
+          <div class="form-row auth-form-row">
+            <label class="auth-field">
+              <span class="auth-label">Moneda</span>
+              <div class="plasma-input-wrap">
+                <select id="regCurrency" class="plasma-select" aria-label="Moneda">
+                  <option value="PEN">S/ Soles</option>
+                  <option value="USD">$ Dólares</option>
+                </select>
+              </div>
+            </label>
+
+            <label class="auth-field">
+              <span class="auth-label">Efectivo inicial (opcional)</span>
+              <div class="plasma-input-wrap">
+                <span class="plasma-prefix" id="regCurrencyPrefix">S/</span>
+                <input type="text" id="regInitialBalance" inputmode="decimal" placeholder="0.00" autocomplete="off" />
+              </div>
+            </label>
+          </div>
 
           <div id="regErrorMsg" class="auth-inline-error" role="alert" hidden></div>
 
@@ -178,7 +180,7 @@
         </div>
         <div>
           <h1>Mi Wallet</h1>
-          <span class="brand-sub" id="sidebarUserLabel">@pcavero · Admin</span>
+          <span class="brand-sub" id="sidebarUserLabel">Personal</span>
         </div>
       </div>
 
@@ -223,8 +225,8 @@
     <main class="main-content">
       <header class="topbar">
         <button class="greeting-btn" id="userMenuBtn" aria-label="Cuenta y seguridad">
-          <h2 id="viewTitle">Hola, Paolo</h2>
-          <span class="greeting-handle" id="topbarUsername">@pcavero</span>
+          <h2 id="viewTitle">Hola</h2>
+          <span class="greeting-handle" id="topbarUsername"></span>
         </button>
         <div class="topbar-actions">
           <button class="btn-icon-clean" id="topbarPrivacyBtn" aria-label="Ocultar saldos"></button>
@@ -372,6 +374,7 @@
         <h3 id="cardModalTitle">Cuenta o tarjeta</h3>
         <div style="width:40px"></div>
       </div>
+      <div class="quick-presets" id="cardQuickPresets"></div>
       <form id="cardForm" class="form-stack">
         <input type="hidden" id="cardId" />
         <div class="form-row">
@@ -579,6 +582,6 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="./app.js?v=19"></script>
+  <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>

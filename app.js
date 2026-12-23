@@ -10,7 +10,7 @@ import {
   registerUser,
   toggleUserActive,
   updatePassword
-} from './auth.js?v=19';
+} from './auth.js?v=20';
 
 import {
   BANKS,
@@ -23,18 +23,20 @@ import {
   getWalletStats,
   isOperating,
   parseWalletMessage
-} from './peru.js?v=19';
+} from './peru.js?v=20';
 
 import {
-  CATEGORIES,
   USD_RATE_EST,
+  addCustomCategory,
   applyTransaction,
   buildRadarCalendarICS,
   createBlankUserState,
   createInitialState,
+  currencySymbol,
   deleteTransaction,
   evaluatePurchase,
-  formatPEN,
+  formatMoney,
+  getCategoriesFor,
   getCfoBriefing,
   getDueRadarAlerts,
   getMetrics,
@@ -43,16 +45,18 @@ import {
   loadState,
   markRadarAlertsNotified,
   maskAmount,
+  removeCustomCategory,
   savePaydays,
   saveState,
   setRadarAlertsEnabled,
   syncWithGist,
+  updatePreferences,
   updateTransaction,
   upsertSubscription,
   deleteSubscription,
   toggleSubscriptionPaid,
   getSubscriptionsForMonth
-} from './store.js?v=19';
+} from './store.js?v=20';
 
 let session = null;
 let state = createInitialState();
@@ -67,6 +71,28 @@ let subMonth = todayISO().slice(0, 7);
 let subFlipDir = '';
 let subSortBy = 'date';
 let radarShowAll = false;
+let catTab = 'expense';
+
+const ACCENT_OPTIONS = [
+  { id: 'blue', label: 'Azul' },
+  { id: 'emerald', label: 'Esmeralda' },
+  { id: 'indigo', label: 'Índigo' },
+  { id: 'slate', label: 'Pizarra' },
+  { id: 'coral', label: 'Coral' }
+];
+
+const CARD_QUICK_PRESETS = [
+  { label: 'BCP · Yape', name: 'BCP · Débito', kind: 'debit', bank: 'bcp', wallet: 'yape' },
+  { label: 'Interbank · Plin', name: 'Interbank · Débito', kind: 'debit', bank: 'interbank', wallet: 'plin' },
+  { label: 'Scotiabank · Plin', name: 'Scotiabank · Débito', kind: 'debit', bank: 'scotiabank', wallet: 'plin' },
+  { label: 'BBVA', name: 'BBVA · Débito', kind: 'debit', bank: 'bbva', wallet: '' },
+  { label: 'Cuenta Yape', name: 'Cuenta Yape', kind: 'debit', bank: 'bcp', wallet: 'yape' },
+  { label: 'Cuenta Plin', name: 'Cuenta Plin', kind: 'debit', bank: 'interbank', wallet: 'plin' }
+];
+
+const fmt = (v) => formatMoney(v, state);
+const curSym = () => currencySymbol(state);
+const maskFmt = (v) => maskAmount(formatMoney(v, state), state.hideBalance, state);
 
 function loadFilters() {
   try {
@@ -146,7 +172,7 @@ const viewTitle = document.getElementById('viewTitle');
 const toastEl = document.getElementById('toast');
 
 function activeUser() {
-  return session?.username || 'pcavero';
+  return session?.username || '';
 }
 
 function showToast(msg, undoCallback = null) {
@@ -250,32 +276,10 @@ function evalPasswordStrength(secret) {
 
 function renderAuthScreen() {
   applyTheme(document.documentElement.getAttribute('data-theme') || 'light', false);
-  const users = getUsers();
-  const chipsEl = document.getElementById('authUserChips');
-  if (chipsEl) {
-    chipsEl.innerHTML = users
-      .filter((u) => u.active !== false)
-      .map(
-        (u) => `
-        <button type="button" class="chip" data-pick-user="${u.username}">
-          @${u.username}${u.role === 'admin' ? ' · Admin' : ''}
-        </button>
-      `
-      )
-      .join('');
-
-    chipsEl.querySelectorAll('[data-pick-user]').forEach((btn) => {
-      btn.onclick = () => {
-        document.getElementById('authUsername').value = btn.dataset.pickUser;
-        document.getElementById('authSecret').focus();
-      };
-    });
-  }
-
-  const adminObj = users.find((u) => u.username === 'pcavero');
-  const hintEl = document.getElementById('authFirstHint');
-  if (hintEl) {
-    hintEl.hidden = !(adminObj && adminObj.isDefaultSecret);
+  const regCur = document.getElementById('regCurrency');
+  const regPrefix = document.getElementById('regCurrencyPrefix');
+  if (regCur && regPrefix) {
+    regPrefix.textContent = regCur.value === 'USD' ? '$' : 'S/';
   }
 
   document.querySelectorAll('[data-toggle-pass]').forEach((btn) => {
@@ -350,6 +354,11 @@ document.getElementById('regSecretConfirm')?.addEventListener('input', (e) => {
 
 document.getElementById('regInitialBalance')?.addEventListener('input', (e) => {
   e.target.value = sanitizeDecimalInput(e.target.value);
+});
+
+document.getElementById('regCurrency')?.addEventListener('change', (e) => {
+  const prefix = document.getElementById('regCurrencyPrefix');
+  if (prefix) prefix.textContent = e.target.value === 'USD' ? '$' : 'S/';
 });
 
 function updateUserIdentityUI() {
@@ -495,36 +504,16 @@ function exportRadarICS(items, filename = 'mi-wallet-pagos.ics') {
 }
 
 async function bootApp() {
-  const users = await ensureUsersInitialized();
-  const current = getCurrentSession();
-
-  if (current) {
-    const valid = users.find((u) => u.username === current.username && u.active !== false);
-    if (valid) {
-      session = {
-        username: valid.username,
-        displayName: valid.displayName,
-        role: valid.role
-      };
-      state = loadState(session.username, valid);
-      sanitizeFiltersForState();
-      authScreen.hidden = true;
-      appShell.hidden = false;
-      updateUserIdentityUI();
-      if (window.location.hash === '#radar') {
-        currentView = 'cards';
-        document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
-          btn.classList.toggle('active', btn.dataset.view === 'cards');
-        });
-      }
-      render();
-      checkAndNotifyRadarAlerts({ silent: true });
-      return;
-    }
-  }
-
+  await ensureUsersInitialized();
+  getCurrentSession();
   logoutUser();
   session = null;
+  try {
+    localStorage.removeItem('cfo_plasma_session_v1');
+    sessionStorage.removeItem('cfo_plasma_session_v1');
+  } catch {
+    // ignore storage errors
+  }
   appShell.hidden = true;
   authScreen.hidden = false;
   renderAuthScreen();
@@ -534,7 +523,6 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const uInput = document.getElementById('authUsername').value;
   const sInput = document.getElementById('authSecret').value;
-  const remember = document.getElementById('authRemember')?.checked !== false;
   const submitBtn = document.getElementById('authSubmitBtn');
   const errEl = document.getElementById('authErrorMsg');
 
@@ -542,7 +530,7 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
   submitBtn.disabled = true;
   submitBtn.innerHTML = `${SVG.spinner} <span>Entrando...</span>`;
 
-  const res = await loginUser(uInput, sInput, remember);
+  const res = await loginUser(uInput, sInput);
   submitBtn.disabled = false;
   if (!res.ok) {
     submitBtn.classList.remove('plasma-error');
@@ -563,6 +551,10 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
   const userObj = getUsers().find((x) => x.username === session.username);
   state = loadState(session.username, userObj);
   resetFiltersForUserSwitch();
+  currentView = window.location.hash === '#radar' ? 'cards' : 'dashboard';
+  document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === currentView);
+  });
   authScreen.hidden = true;
   appShell.hidden = false;
   updateUserIdentityUI();
@@ -577,6 +569,7 @@ document.getElementById('registerForm')?.addEventListener('submit', async (e) =>
   const username = document.getElementById('regUsername').value.trim();
   const secret = document.getElementById('regSecret').value;
   const secretConfirm = document.getElementById('regSecretConfirm').value;
+  const currency = document.getElementById('regCurrency')?.value === 'USD' ? 'USD' : 'PEN';
   const initialBalance = Number(sanitizeDecimalInput(document.getElementById('regInitialBalance').value)) || 0;
   const submitBtn = document.getElementById('regSubmitBtn');
   const errEl = document.getElementById('regErrorMsg');
@@ -594,7 +587,7 @@ document.getElementById('registerForm')?.addEventListener('submit', async (e) =>
   submitBtn.disabled = true;
   submitBtn.innerHTML = `${SVG.spinner} <span>Creando...</span>`;
 
-  const res = await registerUser({ username, displayName, secret, initialBalance, remember: true });
+  const res = await registerUser({ username, displayName, secret, currency, initialBalance });
   submitBtn.disabled = false;
   if (!res.ok) {
     submitBtn.textContent = 'Crear cuenta';
@@ -607,9 +600,15 @@ document.getElementById('registerForm')?.addEventListener('submit', async (e) =>
 
   submitBtn.textContent = 'Crear cuenta';
   e.target.reset();
+  const regPrefix = document.getElementById('regCurrencyPrefix');
+  if (regPrefix) regPrefix.textContent = 'S/';
   session = res.user;
   state = loadState(session.username, res.userObj);
   resetFiltersForUserSwitch();
+  currentView = 'dashboard';
+  document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === 'dashboard');
+  });
   authScreen.hidden = true;
   appShell.hidden = false;
   setAuthMode('login');
@@ -679,7 +678,7 @@ function renderUsersModalContent() {
             <input type="password" id="newUserPass" required minlength="4" placeholder="Mín. 4 dígitos" />
           </label>
           <label class="field">
-            <span>Saldo inicial (S/)</span>
+            <span>Saldo inicial (${curSym()})</span>
             <input type="number" step="0.01" min="0" id="newUserBalance" value="0" inputmode="decimal" />
           </label>
         </div>
@@ -803,7 +802,9 @@ function resolveTheme(pref) {
 function applyTheme(pref, persist = false) {
   const themePref = pref || state.theme || 'light';
   const resolved = resolveTheme(themePref);
+  const accent = session ? state.accent || 'blue' : 'blue';
   document.documentElement.setAttribute('data-theme', resolved);
+  document.documentElement.setAttribute('data-accent', accent);
 
   const meta = document.getElementById('metaThemeColor');
   if (meta) meta.setAttribute('content', resolved === 'light' ? '#ffffff' : '#090a0e');
@@ -832,7 +833,7 @@ function animateCounters() {
     const target = Number(el.dataset.countTo) || 0;
     const prefix = el.dataset.prefix || '';
     if (reduced) {
-      el.textContent = prefix + formatPEN(target);
+      el.textContent = prefix + fmt(target);
       return;
     }
     const duration = 420;
@@ -840,9 +841,9 @@ function animateCounters() {
     function frame(now) {
       const p = Math.min(1, (now - t0) / duration);
       const eased = 1 - Math.pow(1 - p, 3);
-      el.textContent = prefix + formatPEN(target * eased);
+      el.textContent = prefix + fmt(target * eased);
       if (p < 1) requestAnimationFrame(frame);
-      else el.textContent = prefix + formatPEN(target);
+      else el.textContent = prefix + fmt(target);
     }
     requestAnimationFrame(frame);
   });
@@ -898,22 +899,47 @@ function renderBulletGraph({ title, valueLabel, fillPct, targetPct, safeZonePct 
 }
 
 function renderCashFlowChart(m) {
-  const points = [
-    { label: '18 Dic', val: m.mainLiquid },
-    { label: '20 Dic', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 200) },
-    { label: '22 Dic', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 200 + 630) },
-    { label: '27 Dic', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 400 + 630) },
-    { label: '03 Ene', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 600 + 630) },
-    { label: '07 Ene', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 600 + 630 + 1170 - m.janDebt) },
-    { label: '10 Ene', val: Math.max(0, m.mainLiquid - m.urgentDecDebt + 800 + 630 + 1170 - m.janDebt) }
-  ];
+  const today = new Date();
+  const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const paydays = (Array.isArray(state.paydays) ? state.paydays : [])
+    .filter((p) => Number(p.day) >= 1 && Number(p.day) <= 31 && Number(p.amount) > 0)
+    .map((p) => {
+      let cand = new Date(todayMid.getFullYear(), todayMid.getMonth(), Math.min(new Date(todayMid.getFullYear(), todayMid.getMonth() + 1, 0).getDate(), Math.round(Number(p.day))));
+      if (cand <= todayMid) {
+        const dim = new Date(todayMid.getFullYear(), todayMid.getMonth() + 2, 0).getDate();
+        cand = new Date(todayMid.getFullYear(), todayMid.getMonth() + 1, Math.min(dim, Math.round(Number(p.day))));
+      }
+      return { offset: Math.round((cand - todayMid) / 86400000), amount: Number(p.amount) };
+    });
+
+  const offsets = [0, 5, 10, 15, 20, 25, 30];
+  let running = m.mainLiquid;
+  let debtApplied = false;
+  const appliedPaydays = new Set();
+  const points = offsets.map((off) => {
+    const dt = new Date(todayMid);
+    dt.setDate(todayMid.getDate() + off);
+    if (off >= 5 && !debtApplied && m.urgentDecDebt > 0) {
+      running = Math.max(0, running - m.urgentDecDebt);
+      debtApplied = true;
+    }
+    paydays.forEach((p, idx) => {
+      if (!appliedPaydays.has(idx) && p.offset <= off) {
+        running += p.amount;
+        appliedPaydays.add(idx);
+      }
+    });
+    const label = dt.toLocaleDateString('es-PE', { day: '2-digit', month: 'short' }).replace('.', '');
+    return { label, val: running };
+  });
 
   const w = 620;
   const h = 165;
   const padX = 36;
   const padY = 22;
-  const maxVal = Math.max(...points.map((p) => p.val), 2000);
+  const maxVal = Math.max(...points.map((p) => p.val), 500);
   const stepX = (w - padX * 2) / (points.length - 1);
+  const sym = curSym();
 
   const coords = points.map((p, i) => {
     const x = padX + i * stepX;
@@ -928,8 +954,8 @@ function renderCashFlowChart(m) {
     <svg viewBox="0 0 ${w} ${h}" class="svg-chart" role="img" aria-label="Proyección">
       <defs>
         <linearGradient id="cfGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#2563eb" stop-opacity="0.24"/>
-          <stop offset="100%" stop-color="#2563eb" stop-opacity="0.01"/>
+          <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.24"/>
+          <stop offset="100%" stop-color="var(--primary)" stop-opacity="0.01"/>
         </linearGradient>
       </defs>
       <line x1="${padX}" y1="${h - padY}" x2="${w - padX}" y2="${h - padY}" stroke="var(--chart-grid)" />
@@ -939,7 +965,7 @@ function renderCashFlowChart(m) {
         .map(
           (c) => `
         <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.2" fill="var(--accent)" stroke="var(--surface-solid)" stroke-width="1.6" />
-        <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="var(--chart-label)" font-size="9.5" font-weight="600">S/${Math.round(c.val)}</text>
+        <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="var(--chart-label)" font-size="9.5" font-weight="600">${sym}${Math.round(c.val)}</text>
         <text x="${c.x.toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="var(--text-muted)" font-size="9.5">${c.label}</text>
       `
         )
@@ -968,7 +994,7 @@ function render28DayHeatmap(dailyCap) {
     else if (spent > cap * 1.5) lvl = 'lvl-4';
 
     cells.push(`
-      <button type="button" class="heat-cell ${lvl} ${iso === todayStr ? 'today' : ''}" data-heat-info="${iso} · Gasto ${formatPEN(spent)}" aria-label="${iso}: ${formatPEN(spent)}">
+      <button type="button" class="heat-cell ${lvl} ${iso === todayStr ? 'today' : ''}" data-heat-info="${iso} · Gasto ${fmt(spent)}" aria-label="${iso}: ${fmt(spent)}">
         <span>${iso.slice(8, 10)}</span>
       </button>
     `);
@@ -1012,13 +1038,13 @@ function renderBankPills(maskClass) {
     .filter(isOperating)
     .map((a) => {
       const b = bankMeta(a);
-      const w = a.wallet && WALLETS[a.wallet] ? ` · ${WALLETS[a.wallet].name}` : '';
+      const w = state.enableWallets !== false && a.wallet && WALLETS[a.wallet] ? ` · ${WALLETS[a.wallet].name}` : '';
       return `
         <button class="acc-pill ${txAccountFilter === a.id ? 'is-selected' : ''}" data-filter-account="${a.id}" aria-label="Ver movimientos de ${esc(accountDisplayName(a))}">
           ${bankDot(a)}
           <span class="acc-pill-meta">
             <span class="acc-pill-label">${esc(b ? b.name : accountDisplayName(a))}${w}</span>
-            <span class="acc-pill-val ${maskClass}">${formatPEN(a.balance)}</span>
+            <span class="acc-pill-val ${maskClass}">${maskFmt(a.balance)}</span>
           </span>
         </button>`;
     })
@@ -1048,8 +1074,8 @@ function renderWalletsCard() {
             <span class="wallet-name">${WALLETS[k].name}<small>${esc(owners.join(' · ') || 'Sin vincular')}</small></span>
             <span class="wallet-bar">${bar}</span>
             <span class="wallet-nums ${mask}">
-              <span class="text-accent">+${formatPEN(s.received)}</span>
-              <span class="text-danger">-${formatPEN(s.sent)}</span>
+              <span class="text-accent">+${maskFmt(s.received)}</span>
+              <span class="text-danger">-${maskFmt(s.sent)}</span>
             </span>
           </span>
         </button>`;
@@ -1171,11 +1197,56 @@ function getTxCategoryVisual(tx) {
 
 // ---------- VIEW 1: INICIO (PLASMA WALLET) ----------
 
+function renderOnboardingCard() {
+  if (state.onboardingDismissed) return '';
+  const hasBank =
+    state.accounts.some((a) => a.kind === 'debit' && Boolean(a.bank)) ||
+    state.accounts.filter((a) => a.kind === 'debit').length > 2;
+  const hasCard = state.accounts.some((a) => a.kind === 'credit');
+  const hasPayday = Array.isArray(state.paydays) && state.paydays.length > 0;
+  const hasTx = state.transactions.some((t) => !String(t.id || '').startsWith('tx-init-'));
+
+  const steps = [
+    { key: 'bank', label: 'Agregar cuenta/banco', done: hasBank },
+    { key: 'card', label: 'Agregar tarjeta', done: hasCard },
+    { key: 'payday', label: 'Días de cobro', done: hasPayday },
+    { key: 'tx', label: 'Primer movimiento', done: hasTx }
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+
+  return `
+    <section class="onboarding-card" aria-label="Checklist de inicio">
+      <div class="onboarding-head">
+        <div>
+          <h3 class="onboarding-title">Checklist de inicio</h3>
+          <p class="onboarding-sub">${doneCount} de ${steps.length} completados</p>
+        </div>
+        <button type="button" class="onboarding-dismiss" id="dismissOnboardingBtn" aria-label="Ocultar checklist">×</button>
+      </div>
+      <div class="onboarding-steps">
+        ${steps
+          .map(
+            (s) => `
+          <button type="button" class="onboarding-step ${s.done ? 'done' : ''}" data-onboard-step="${s.key}">
+            <span class="onboarding-step-left">
+              <span class="onboarding-check" aria-hidden="true">${s.done ? '✓' : ''}</span>
+              <span class="onboarding-step-label">${esc(s.label)}</span>
+            </span>
+            <span class="kpi-sub">${s.done ? 'Listo' : 'Configurar'}</span>
+          </button>`
+          )
+          .join('')}
+      </div>
+    </section>
+  `;
+}
+
 function renderDashboard() {
   const m = getMetrics(state);
   const snap = getMonthlySnapshot(state, selectedMonth);
   const hide = state.hideBalance;
-  const mask = (v) => maskAmount(formatPEN(v), hide);
+  const mask = (v) => maskAmount(fmt(v), hide, state);
+  const walletsEnabled = state.enableWallets !== false;
   const urgentCards = state.accounts.filter(
     (a) => a.kind === 'credit' && a.strategy !== 'cancelled' && a.balance > 0
   );
@@ -1195,6 +1266,8 @@ function renderDashboard() {
   const vsPrevSub = snap.vsPrevPct === null ? 'sin datos' : 'gastos';
 
   return `
+    ${renderOnboardingCard()}
+
     <!-- Balance Hero Card -->
     <section class="patrimonio-card">
       <div class="patrimonio-label">Balance total</div>
@@ -1229,12 +1302,19 @@ function renderDashboard() {
         <span class="action-tile-circle atc-blue">${SVG.swap}</span>
         <span>Mover</span>
       </button>
-      <button class="qa-tile" id="qaWallet">
-        <span class="action-tile-circle atc-neutral">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-        </span>
-        <span>Yape/Plin</span>
-      </button>
+      ${
+        walletsEnabled
+          ? `<button class="qa-tile" id="qaWallet">
+              <span class="action-tile-circle atc-neutral">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </span>
+              <span>Yape/Plin</span>
+            </button>`
+          : `<button class="qa-tile" id="qaPayCard">
+              <span class="action-tile-circle atc-neutral">${SVG.card}</span>
+              <span>Pagar</span>
+            </button>`
+      }
     </section>
 
     <!-- Month Switcher -->
@@ -1303,7 +1383,7 @@ function renderDashboard() {
       </div>
     </section>
 
-    ${renderWalletsCard()}
+    ${walletsEnabled ? renderWalletsCard() : ''}
 
     <section class="card" style="padding:14px 16px;cursor:pointer" data-goto="subscriptions">
       <div class="list-head">
@@ -1444,7 +1524,7 @@ function renderTxRow(tx) {
         </div>
       </div>
       <div class="tx-right">
-        <span class="tx-amount ${colorClass} tabular ${state.hideBalance ? 'balance-masked' : ''}">${maskAmount(`${sign}${formatPEN(tx.amount)}`, state.hideBalance)}</span>
+        <span class="tx-amount ${colorClass} tabular ${state.hideBalance ? 'balance-masked' : ''}">${maskAmount(`${sign}${fmt(tx.amount)}`, state.hideBalance, state)}</span>
       </div>
     </div>
   `;
@@ -1500,11 +1580,11 @@ function renderGroupedTransactions(list) {
         0
       );
       const label = date === today ? `Hoy · ${date}` : date;
-      const netFormatted = `${dayNet >= 0 ? '+' : '-'}${formatPEN(Math.abs(dayNet))}`;
+      const netFormatted = `${dayNet >= 0 ? '+' : '-'}${fmt(Math.abs(dayNet))}`;
       return `
         <div class="date-group-header">
           <span>${label}</span>
-          <span class="mono ${hide ? 'balance-masked' : ''}">${maskAmount(netFormatted, hide)}</span>
+          <span class="mono ${hide ? 'balance-masked' : ''}">${maskAmount(netFormatted, hide, state)}</span>
         </div>
         <div class="list-stack">
           ${items.map(renderTxRow).join('')}
@@ -1544,7 +1624,7 @@ function renderActiveFilterSummary() {
 function renderTransactions() {
   sanitizeFiltersForState();
   const hide = !!state.hideBalance;
-  const mask = (v) => maskAmount(formatPEN(v), hide);
+  const mask = (v) => maskAmount(fmt(v), hide, state);
   const snap = getMonthlySnapshot(state, selectedMonth);
   const list = getFilteredTransactions(txSearchQuery);
   const activeFilterCount = getActiveTxFilterCount();
@@ -1571,7 +1651,7 @@ function renderTransactions() {
       </div>
       <div class="tx-sum-col">
         <span class="tx-sum-label">Balance</span>
-        <span class="tx-sum-val ${snap.balance >= 0 ? 'text-accent' : 'text-danger'} ${hide ? 'balance-masked' : ''}">${maskAmount(`${snap.balance >= 0 ? '+' : '-'}${formatPEN(Math.abs(snap.balance))}`, hide)}</span>
+        <span class="tx-sum-val ${snap.balance >= 0 ? 'text-accent' : 'text-danger'} ${hide ? 'balance-masked' : ''}">${maskAmount(`${snap.balance >= 0 ? '+' : '-'}${fmt(Math.abs(snap.balance))}`, hide, state)}</span>
       </div>
     </section>
 
@@ -1615,7 +1695,7 @@ function getBrandClass(acc) {
 }
 
 function renderPaymentRadar(radar, hide) {
-  const mask = (v) => maskAmount(formatPEN(v), hide);
+  const mask = (v) => maskAmount(fmt(v), hide, state);
   const maskClass = hide ? 'balance-masked' : '';
   const visibleItems = radarShowAll ? radar.items : radar.items.slice(0, 4);
   const hasMore = radar.items.length > 4;
@@ -1758,7 +1838,7 @@ function renderCards() {
   const totalUtilPct = totalLimit > 0 ? (m.totalDebtPEN / totalLimit) * 100 : 0;
 
   const hide = !!state.hideBalance;
-  const mask = (v) => maskAmount(formatPEN(v), hide);
+  const mask = (v) => maskAmount(fmt(v), hide, state);
   const maskClass = hide ? 'balance-masked' : '';
 
   return `
@@ -2050,7 +2130,7 @@ function renderSubscriptions() {
     </div>
 
     <section class="sub-hero">
-      <div class="sub-hero-amount ${hide ? 'balance-masked' : ''}" ${hide ? '' : `data-count-to="${heroVal}"`}>${maskAmount(formatPEN(heroVal), hide)}</div>
+      <div class="sub-hero-amount ${hide ? 'balance-masked' : ''}" ${hide ? '' : `data-count-to="${heroVal}"`}>${maskAmount(fmt(heroVal), hide, state)}</div>
       <div class="sub-hero-sub">${esc(heroSub)}</div>
     </section>
 
@@ -2090,8 +2170,8 @@ function renderSubscriptions() {
                   const iconObj = SUB_ICONS[s.iconKey] || SUB_ICONS.custom;
                   const amtDisplay =
                     s.currency === 'USD'
-                      ? `$ ${s.amount.toFixed(2)} (${formatPEN(s.amountPEN)})`
-                      : formatPEN(s.amountPEN);
+                      ? `$ ${s.amount.toFixed(2)} (${fmt(s.amountPEN)})`
+                      : fmt(s.amountPEN);
                   return `
                     <div class="sub-row" data-open-sub="${s.id}">
                       <div class="sub-row-left">
@@ -2104,7 +2184,7 @@ function renderSubscriptions() {
                           <div class="sub-row-sub ${s.isPaid ? 'paid' : ''}">${esc(formatRelativeDueDate(s.dateISO, s.isPaid))}</div>
                         </div>
                       </div>
-                      <div class="sub-row-amount ${hide ? 'balance-masked' : ''}">${maskAmount(amtDisplay, hide)}</div>
+                      <div class="sub-row-amount ${hide ? 'balance-masked' : ''}">${maskAmount(amtDisplay, hide, state)}</div>
                     </div>`;
                 })
                 .join('')}
@@ -2119,30 +2199,76 @@ function renderSubscriptions() {
 function renderCFO() {
   const m = getMetrics(state);
   const hide = !!state.hideBalance;
+  const mask = (v) => maskAmount(fmt(v), hide, state);
+  const sym = curSym();
   const estSaved = m.estMonthlyInterestSaved || 0;
   const estMinCost6m = (m.liquidateDebtPEN || 0) * 0.065 * 6;
   const initialSim = 80;
   const simRes = evaluatePurchase(state, 'Simulación', initialSim);
+  const dailyRef = Number(state.dailyWorkRef) || 0;
+  const paydays = Array.isArray(state.paydays) ? [...state.paydays].sort((a, b) => a.day - b.day) : [];
+  const liquidateCards = state.accounts
+    .filter((a) => a.kind === 'credit' && a.strategy === 'liquidate')
+    .sort((a, b) => (a.dueDay || 31) - (b.dueDay || 31));
+  const rate = state.usdRate || USD_RATE_EST;
+
+  const roadmapHtml =
+    liquidateCards.length === 0
+      ? `<div class="tx-row">
+           <div><strong>Sin tarjetas por cerrar</strong><div class="tx-sub">Tu crédito está bajo control.</div></div>
+           <span class="badge badge-accent">Al día</span>
+         </div>`
+      : liquidateCards
+          .map((c) => {
+            const totalDue = (Number(c.balance) || 0) + (Number(c.usdDebt) || 0) * rate;
+            return `
+              <div class="tx-row">
+                <div>
+                  <strong>${esc(c.name.replace(/^Tarjeta\s+/i, ''))}</strong> · Día ${c.dueDay || '—'}
+                  <div class="tx-sub">${totalDue > 0 ? mask(totalDue) : 'Saldo en 0'}</div>
+                </div>
+                <span class="badge ${totalDue > 0 ? 'badge-danger' : 'badge-accent'}">${totalDue > 0 ? 'Cerrar' : 'Lista'}</span>
+              </div>`;
+          })
+          .join('') +
+        `<div class="tx-row">
+           <div><strong>Tope diario</strong> · ${mask(m.dailySafeCap)}/día</div>
+           <span class="badge badge-warn">Sin crédito</span>
+         </div>`;
+
+  const paydaysHtml =
+    paydays.length === 0
+      ? `<p class="kpi-sub" style="margin-bottom:10px">Configura tus fechas de cobro para repartir tu ingreso automáticamente.</p>
+         <button type="button" class="btn btn-ink btn-sm btn-full" id="cfoOpenPaydaysBtn">Configurar Mis cobros</button>`
+      : `<div class="list-stack">
+           ${paydays
+             .map(
+               (p, i) =>
+                 `<button type="button" class="btn btn-ghost" data-payday-idx="${i}">Día ${p.day} · ${esc(p.label)}${Number(p.amount) > 0 ? ` · ${mask(p.amount)}` : ''}</button>`
+             )
+             .join('')}
+           <button type="button" class="btn btn-sm btn-ghost" id="cfoOpenPaydaysBtn">Editar Mis cobros</button>
+         </div>`;
 
   return `
     <section class="hero-balance" style="padding-top:4px">
       <span class="hero-label">Tope de hoy</span>
-      <div class="hero-amount text-primary tabular ${hide ? 'balance-masked' : ''}" data-count-to="${hide ? '' : m.dailySafeCap}">${maskAmount(formatPEN(m.dailySafeCap), hide)}</div>
+      <div class="hero-amount text-primary tabular ${hide ? 'balance-masked' : ''}" ${hide ? '' : `data-count-to="${m.dailySafeCap}"`}>${mask(m.dailySafeCap)}</div>
       <div class="hero-sub-pills">
         <span class="badge badge-neutral">${m.daysToPayday}d al cobro</span>
-        <span class="badge badge-accent">Reserva: ${maskAmount(formatPEN(m.fixedReserve), hide)}</span>
-        <span class="badge badge-primary">Ahorro: +${formatPEN(estSaved)}/mes</span>
+        <span class="badge badge-accent">Reserva: ${mask(m.fixedReserve)}</span>
+        <span class="badge badge-primary">Ahorro: +${fmt(estSaved)}/mes</span>
       </div>
     </section>
 
     <section class="card">
       <div class="card-header">
         <h3 class="card-title">Ahorro en intereses</h3>
-        <span class="badge badge-accent">${m.liquidateDebtPEN > 0 ? `${formatPEN(m.liquidateDebtPEN)} por cerrar` : 'Sin deudas'}</span>
+        <span class="badge badge-accent">${m.liquidateDebtPEN > 0 ? `${fmt(m.liquidateDebtPEN)} por cerrar` : 'Sin deudas'}</span>
       </div>
       <div class="list-head" style="margin-bottom:4px">
-        <span class="kpi-sub">Mínimo (6m): ${formatPEN(estMinCost6m)}</span>
-        <span class="kpi-sub text-accent">Total: S/ 0.00</span>
+        <span class="kpi-sub">Mínimo (6m): ${fmt(estMinCost6m)}</span>
+        <span class="kpi-sub text-accent">Total: ${sym} 0.00</span>
       </div>
       <div class="tcea-compare-bar">
         <div style="width:${m.liquidateDebtPEN > 0 ? 78 : 0}%;background:var(--danger)"></div>
@@ -2154,13 +2280,13 @@ function renderCFO() {
       m.ioCard
         ? `<section class="card">
             ${renderBulletGraph({
-              title: 'Tarjeta activa (30%)',
-              valueLabel: `${formatPEN(m.ioCard.balance)} / ${formatPEN(m.ioCard.limit)}`,
+              title: `${esc(m.ioCard.name)} (30%)`,
+              valueLabel: `${mask(m.ioCard.balance)} / ${mask(m.ioCard.limit)}`,
               fillPct: m.ioUtilPct,
               targetPct: 30,
               safeZonePct: 30,
               color: m.ioUtilPct > 30 ? 'var(--danger)' : 'var(--accent)',
-              leftLegend: `Meta ≤ ${formatPEN(m.ioMaxAllowed)}`,
+              leftLegend: `Meta ≤ ${mask(m.ioMaxAllowed)}`,
               rightLegend: 'Paga total cada mes'
             })}
           </section>`
@@ -2171,18 +2297,22 @@ function renderCFO() {
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">¿Puedo comprarlo?</h3>
-          <span class="badge badge-primary">1 día = S/ 100</span>
+          ${
+            dailyRef > 0
+              ? `<span class="badge badge-primary">1 día = ${fmt(dailyRef)}</span>`
+              : `<span class="badge badge-neutral">${state.currency || 'PEN'}</span>`
+          }
         </div>
 
         <div style="text-align:center;padding:6px 0">
-          <div class="mono" id="simLiveAmount" style="font-size:2.1rem;font-weight:700">${formatPEN(initialSim)}</div>
+          <div class="mono" id="simLiveAmount" style="font-size:2.1rem;font-weight:700">${fmt(initialSim)}</div>
           <input type="range" min="10" max="800" step="5" value="${initialSim}" id="simRange" class="sim-slider" aria-label="Monto a simular" />
           <div class="quick-presets" style="justify-content:center;margin-top:4px">
-            <button type="button" class="chip" data-sim-val="25">S/ 25</button>
-            <button type="button" class="chip" data-sim-val="50">S/ 50</button>
-            <button type="button" class="chip" data-sim-val="100">S/ 100</button>
-            <button type="button" class="chip" data-sim-val="250">S/ 250</button>
-            <button type="button" class="chip" data-sim-val="500">S/ 500</button>
+            <button type="button" class="chip" data-sim-val="25">${sym} 25</button>
+            <button type="button" class="chip" data-sim-val="50">${sym} 50</button>
+            <button type="button" class="chip" data-sim-val="100">${sym} 100</button>
+            <button type="button" class="chip" data-sim-val="250">${sym} 250</button>
+            <button type="button" class="chip" data-sim-val="500">${sym} 500</button>
           </div>
         </div>
 
@@ -2196,11 +2326,7 @@ function renderCFO() {
           <h3 class="card-title">Repartir ingreso</h3>
           <span class="badge badge-accent">Guía</span>
         </div>
-        <div class="list-stack">
-          <button class="btn btn-ghost" data-payday="22">Día 22 · S/ 630</button>
-          <button class="btn btn-ghost" data-payday="7">Día 7 · S/ 1,170</button>
-          <button class="btn btn-ghost" data-payday="mozo">Extra · S/ 200</button>
-        </div>
+        ${paydaysHtml}
         <div id="paydayOutput" style="margin-top:10px"></div>
       </div>
     </section>
@@ -2208,21 +2334,10 @@ function renderCFO() {
     <section class="card">
       <div class="card-header">
         <h3 class="card-title">Plan de salida</h3>
-        <span class="badge badge-accent">Ahorras ~${formatPEN(estSaved)}/mes</span>
+        <span class="badge badge-accent">${estSaved > 0 ? `Ahorras ~${fmt(estSaved)}/mes` : 'Control activo'}</span>
       </div>
       <div class="list-stack">
-        <div class="tx-row">
-          <div><strong>18–20 Dic</strong> · Ripley + AMEX</div>
-          <span class="badge badge-danger">Cerrar</span>
-        </div>
-        <div class="tx-row">
-          <div><strong>22 Dic – 06 Ene</strong> · Tope ${formatPEN(m.dailySafeCap)}/día</div>
-          <span class="badge badge-warn">Sin crédito</span>
-        </div>
-        <div class="tx-row">
-          <div><strong>07 Ene</strong> · CMR + iO</div>
-          <span class="badge badge-accent">Cerrar CMR</span>
-        </div>
+        ${roadmapHtml}
       </div>
       <details class="apple-disclosure">
         <summary>Cómo cerrar una tarjeta</summary>
@@ -2239,6 +2354,8 @@ function renderCFO() {
 function renderReports() {
   const m = getMetrics(state);
   const hide = !!state.hideBalance;
+  const mask = (v) => maskAmount(fmt(v), hide, state);
+  const sym = curSym();
   const monthlyTceaSaved = m.estMonthlyInterestSaved || 0;
   const annualTceaSaved = monthlyTceaSaved * 12;
   const monthKey = selectedMonth || todayISO().slice(0, 7);
@@ -2258,16 +2375,124 @@ function renderReports() {
 
   const { token, gistId, lastSync } = state.syncConfig || {};
   const themePref = state.theme || 'light';
+  const curAccent = state.accent || 'blue';
+  const walletsEnabled = state.enableWallets !== false;
+  const curCurrency = state.currency === 'USD' ? 'USD' : 'PEN';
   const usersCount = getUsers().length;
+  const catList = getCategoriesFor(state, catTab);
+  const protectedCat = catTab === 'income' ? 'Otros ingresos' : 'Otros';
 
   return `
     <section class="hero-balance" style="padding-top:4px">
       <span class="hero-label">Ahorro anual</span>
-      <div class="hero-amount text-accent tabular ${hide ? 'balance-masked' : ''}" data-count-to="${hide ? '' : annualTceaSaved}">${maskAmount(formatPEN(annualTceaSaved), hide)}</div>
+      <div class="hero-amount text-accent tabular ${hide ? 'balance-masked' : ''}" ${hide ? '' : `data-count-to="${annualTceaSaved}"`}>${mask(annualTceaSaved)}</div>
       <div class="hero-sub-pills">
-        <span class="badge badge-accent">~${formatPEN(monthlyTceaSaved)}/mes</span>
-        <span class="badge badge-neutral">Emergencia: ${maskAmount(formatPEN(m.emergencyFund), hide)} / ${formatPEN(state.emergencyGoal)}</span>
+        <span class="badge badge-accent">~${fmt(monthlyTceaSaved)}/mes</span>
+        <span class="badge badge-neutral">Emergencia: ${mask(m.emergencyFund)} / ${fmt(state.emergencyGoal)}</span>
       </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h3 class="card-title">Personalización</h3>
+        <span class="badge badge-primary">${curCurrency}</span>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div>
+          <div class="kpi-sub" style="margin-bottom:6px;font-weight:600">Tema</div>
+          <div class="segmented" id="themeSegmented">
+            <button type="button" class="seg-btn ${themePref === 'light' ? 'active' : ''}" data-set-theme="light">Claro</button>
+            <button type="button" class="seg-btn ${themePref === 'dark' ? 'active' : ''}" data-set-theme="dark">Oscuro</button>
+            <button type="button" class="seg-btn ${themePref === 'system' ? 'active' : ''}" data-set-theme="system">Sistema</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="kpi-sub" style="margin-bottom:6px;font-weight:600">Color de acento</div>
+          <div class="accent-picker" role="group" aria-label="Color de acento">
+            ${ACCENT_OPTIONS.map(
+              (a) =>
+                `<button type="button" class="accent-swatch ${curAccent === a.id ? 'active' : ''}" data-accent-choice="${a.id}" aria-label="${esc(a.label)}" aria-pressed="${curAccent === a.id}" title="${esc(a.label)}"></button>`
+            ).join('')}
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div class="toggle-row-text">
+            <span class="toggle-row-title">Billeteras Yape / Plin</span>
+            <span class="toggle-row-sub">Mostrar tarjeta y accesos rápidos en Inicio</span>
+          </div>
+          <input type="checkbox" class="ios-switch" id="toggleWalletsSwitch" ${walletsEnabled ? 'checked' : ''} aria-label="Activar billeteras Yape y Plin" />
+        </div>
+
+        <form id="cfoParamsForm" class="form-stack">
+          <div class="form-row">
+            <label class="field">
+              <span>Moneda principal</span>
+              <select id="paramCurrency">
+                <option value="PEN" ${curCurrency === 'PEN' ? 'selected' : ''}>S/ Soles (PEN)</option>
+                <option value="USD" ${curCurrency === 'USD' ? 'selected' : ''}>$ Dólares (USD)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Tipo de cambio (S/)</span>
+              <input type="number" step="0.01" min="0.5" id="paramUsd" value="${state.usdRate}" inputmode="decimal" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="field">
+              <span>Meta emergencia (${sym})</span>
+              <input type="number" step="50" min="0" id="paramGoal" value="${state.emergencyGoal}" inputmode="decimal" />
+            </label>
+            <label class="field">
+              <span>Referencia diaria (${sym})</span>
+              <input type="number" step="10" min="0" id="paramDailyRef" value="${Number(state.dailyWorkRef) || 0}" inputmode="decimal" placeholder="0 = desactivada" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="field">
+              <span>Reserva fija (${sym})</span>
+              <input type="number" step="10" min="0" id="paramFixed" value="${state.fixedCommitmentsRemaining}" inputmode="decimal" />
+            </label>
+            <div style="display:flex;align-items:flex-end">
+              <button type="submit" class="btn btn-ink btn-sm btn-full">Guardar</button>
+            </div>
+          </div>
+          <span class="kpi-sub">Referencia diaria en 0 desactiva el cálculo de equivalencia en días.</span>
+        </form>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h3 class="card-title">Categorías personalizadas</h3>
+        <span class="badge badge-neutral">${catList.length}</span>
+      </div>
+      <div class="segmented" style="margin-bottom:12px">
+        <button type="button" class="seg-btn ${catTab === 'expense' ? 'active' : ''}" data-cat-tab="expense">Gastos</button>
+        <button type="button" class="seg-btn ${catTab === 'income' ? 'active' : ''}" data-cat-tab="income">Ingresos</button>
+      </div>
+      <div class="cat-chip-list" style="margin-bottom:12px">
+        ${catList
+          .map((cat) => {
+            const isProtected = cat.toLowerCase() === protectedCat.toLowerCase();
+            return `
+              <span class="cat-chip">
+                <span>${esc(cat)}</span>
+                ${
+                  isProtected
+                    ? ''
+                    : `<button type="button" class="cat-chip-del" data-del-cat="${esc(cat)}" aria-label="Eliminar ${esc(cat)}">×</button>`
+                }
+              </span>`;
+          })
+          .join('')}
+      </div>
+      <form id="addCustomCatForm" class="cat-add-row">
+        <input type="text" id="newCatInput" maxlength="28" placeholder="Nueva categoría de ${catTab === 'income' ? 'ingresos' : 'gastos'}" aria-label="Nueva categoría" />
+        <button type="submit" class="btn btn-ink btn-sm">+ Agregar</button>
+      </form>
     </section>
 
     <section class="card">
@@ -2276,25 +2501,29 @@ function renderReports() {
         <span class="kpi-sub">Toca para editar</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
-        ${budgetCats
-          .map((cat) => {
-            const limit = Number(budgets[cat]) || 0;
-            const spent = byCat[cat] || 0;
-            const pct = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : 0;
-            const over = limit > 0 && spent > limit;
-            return `
-              <div class="tx-row-tap" data-edit-budget="${esc(cat)}" style="padding:8px 10px">
-                <div class="list-head">
-                  <span style="font-size:0.85rem;font-weight:600">${esc(cat)}</span>
-                  <span class="tabular ${over ? 'text-danger' : ''}" style="font-size:0.82rem;font-weight:700">${maskAmount(formatPEN(spent), hide)} / ${formatPEN(limit)} (${pct}%)</span>
-                </div>
-                <div class="progress-track" style="margin-top:6px">
-                  <div class="progress-fill" style="width:${pct}%;background:${over ? 'var(--danger)' : pct > 80 ? 'var(--warn)' : 'var(--primary)'}"></div>
-                </div>
-              </div>
-            `;
-          })
-          .join('')}
+        ${
+          budgetCats.length === 0
+            ? `<p class="kpi-sub">Sin topes definidos aún.</p>`
+            : budgetCats
+                .map((cat) => {
+                  const limit = Number(budgets[cat]) || 0;
+                  const spent = byCat[cat] || 0;
+                  const pct = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : 0;
+                  const over = limit > 0 && spent > limit;
+                  return `
+                    <div class="tx-row-tap" data-edit-budget="${esc(cat)}" style="padding:8px 10px">
+                      <div class="list-head">
+                        <span style="font-size:0.85rem;font-weight:600">${esc(cat)}</span>
+                        <span class="tabular ${over ? 'text-danger' : ''}" style="font-size:0.82rem;font-weight:700">${mask(spent)} / ${fmt(limit)} (${pct}%)</span>
+                      </div>
+                      <div class="progress-track" style="margin-top:6px">
+                        <div class="progress-fill" style="width:${pct}%;background:${over ? 'var(--danger)' : pct > 80 ? 'var(--warn)' : 'var(--primary)'}"></div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')
+        }
       </div>
     </section>
 
@@ -2327,7 +2556,7 @@ function renderReports() {
                           </div>
                         </div>
                         <div style="text-align:right">
-                          <div class="mono" style="font-size:0.88rem;font-weight:700">${formatPEN(val)}</div>
+                          <div class="mono" style="font-size:0.88rem;font-weight:700">${fmt(val)}</div>
                           <div class="kpi-sub">${pct.toFixed(0)}%</div>
                         </div>
                       </div>
@@ -2341,47 +2570,11 @@ function renderReports() {
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Cuenta (${usersCount})</h3>
-          <span class="badge badge-primary">@${activeUser()}</span>
+          <span class="badge badge-primary">@${esc(activeUser())}</span>
         </div>
         <button type="button" class="btn btn-ink btn-sm btn-full" id="openUsersFromSettings">
           ${session?.role === 'admin' ? 'Gestionar usuarios' : 'Seguridad y sesión'}
         </button>
-
-        <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
-        <div class="card-header">
-          <h3 class="card-title">Tema</h3>
-        </div>
-        <div class="segmented" id="themeSegmented">
-          <button type="button" class="seg-btn ${themePref === 'light' ? 'active' : ''}" data-set-theme="light">Claro</button>
-          <button type="button" class="seg-btn ${themePref === 'dark' ? 'active' : ''}" data-set-theme="dark">Oscuro</button>
-          <button type="button" class="seg-btn ${themePref === 'system' ? 'active' : ''}" data-set-theme="system">Auto</button>
-        </div>
-
-        <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
-        <div class="card-header">
-          <h3 class="card-title">Ajustes de caja</h3>
-        </div>
-        <form id="cfoParamsForm" class="form-stack">
-          <div class="form-row">
-            <label class="field">
-              <span>Reserva fija (S/)</span>
-              <input type="number" step="10" min="0" id="paramFixed" value="${state.fixedCommitmentsRemaining}" />
-            </label>
-            <label class="field">
-              <span>Meta ahorro (S/)</span>
-              <input type="number" step="50" min="100" id="paramGoal" value="${state.emergencyGoal}" />
-            </label>
-          </div>
-          <div class="form-row">
-            <label class="field">
-              <span>Dólar (S/)</span>
-              <input type="number" step="0.01" min="2" id="paramUsd" value="${state.usdRate}" />
-            </label>
-            <div style="display:flex;align-items:flex-end">
-              <button type="submit" class="btn btn-ink btn-sm btn-full">Guardar</button>
-            </div>
-          </div>
-        </form>
 
         <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
         <div class="card-header">
@@ -2443,11 +2636,20 @@ function setNumpadValue(valStr) {
     inputEl.value = numpadRaw;
   }
 
+  const curEl = document.querySelector('#txModal .amount-currency');
+  if (curEl) curEl.textContent = curSym();
+  if (inputEl) inputEl.setAttribute('aria-label', `Monto en ${curSym()}`);
+
   const pill = document.getElementById('txRatePill');
+  if (!pill) return;
   if (currentTxType === 'expense') {
-    const days = num / 100;
-    pill.textContent =
-      num > 0 ? `Equivale a ${days.toFixed(1)} días` : 'Monto en soles';
+    const ref = Number(state.dailyWorkRef) || 0;
+    if (ref > 0) {
+      pill.textContent =
+        num > 0 ? `Equivale a ${(num / ref).toFixed(1)} días` : `Ref. diaria: ${fmt(ref)}`;
+    } else {
+      pill.textContent = state.currency === 'USD' ? 'Monto en dólares ($)' : 'Monto en soles (S/)';
+    }
   } else if (currentTxType === 'payment') {
     pill.textContent = `1 USD = S/ ${(state.usdRate || USD_RATE_EST).toFixed(2)}`;
   } else if (currentTxType === 'transfer') {
@@ -2490,7 +2692,7 @@ function updateAccountHint() {
   const acc = state.accounts.find((a) => a.id === accId);
   const hint = document.getElementById('txAccountBalanceHint');
   if (acc && hint) {
-    hint.textContent = `${acc.kind === 'credit' ? 'Deuda' : 'Saldo'}: ${formatPEN(acc.balance)}`;
+    hint.textContent = `${acc.kind === 'credit' ? 'Deuda' : 'Saldo'}: ${fmt(acc.balance)}`;
   }
 
   const alertBox = document.getElementById('txCfoAlert');
@@ -2500,9 +2702,9 @@ function updateAccountHint() {
   } else if (currentTxType === 'expense' && acc && acc.strategy === 'liquidate') {
     alertBox.hidden = false;
     alertBox.textContent = `${acc.name}: en cierre, evita usarla.`;
-  } else if (currentTxType === 'expense' && acc && acc.id === 'cc-io') {
+  } else if (currentTxType === 'expense' && acc && acc.kind === 'credit' && acc.limit > 0 && acc.strategy === 'active') {
     alertBox.hidden = false;
-    alertBox.textContent = 'iO: mantén bajo S/ 270 (30%).';
+    alertBox.textContent = `${accountDisplayName(acc)}: mantén bajo ${fmt(acc.limit * 0.3)} (30%).`;
   } else {
     alertBox.hidden = true;
   }
@@ -2531,7 +2733,12 @@ function openTxModal(presetType = 'expense', presetData = {}) {
   document.getElementById('txDesc').value = presetData.desc || '';
   document.getElementById('txCounterparty').value = presetData.counterparty || '';
   document.getElementById('txPasteText').value = '';
-  document.getElementById('txPasteWrap').open = !!presetData.p2p;
+  const pasteWrap = document.getElementById('txPasteWrap');
+  const walletsEnabled = state.enableWallets !== false;
+  if (pasteWrap) {
+    pasteWrap.hidden = !walletsEnabled;
+    pasteWrap.open = walletsEnabled && !!presetData.p2p;
+  }
   txChannel = null;
   setNumpadValue(presetData.amount ? String(presetData.amount) : '');
   refreshTxFormFields(presetData);
@@ -2563,7 +2770,7 @@ function fillTransferTargets(preferred) {
   const sel = document.getElementById('txTargetAccount');
   const current = preferred || sel.value;
   sel.innerHTML = targets
-    .map((a) => `<option value="${a.id}">${esc(accountDisplayName(a))} (${formatPEN(a.balance)})</option>`)
+    .map((a) => `<option value="${a.id}">${esc(accountDisplayName(a))} (${fmt(a.balance)})</option>`)
     .join('');
   if (current && targets.some((a) => a.id === current)) sel.value = current;
 }
@@ -2573,7 +2780,9 @@ function renderChannelChips(preferred) {
   const cpWrap = document.getElementById('txCounterpartyWrap');
   const contactsWrap = document.getElementById('txContacts');
   const acc = state.accounts.find((a) => a.id === document.getElementById('txAccount').value);
-  const opts = currentTxType === 'payment' ? [] : channelOptionsFor(acc, currentTxType);
+  const walletsEnabled = state.enableWallets !== false;
+  const rawOpts = currentTxType === 'payment' ? [] : channelOptionsFor(acc, currentTxType);
+  const opts = walletsEnabled ? rawOpts : rawOpts.filter((c) => c !== 'yape' && c !== 'plin');
 
   if (preferred && opts.includes(preferred)) txChannel = preferred;
   else if (!opts.includes(txChannel)) txChannel = opts[0] || null;
@@ -2627,7 +2836,7 @@ function applyPastedMessage() {
   document.getElementById('txPasteWrap').open = false;
   haptic(12);
   showToast(
-    `Detectado: ${formatPEN(parsed.amount)}${parsed.channel ? ` · ${CHANNELS[parsed.channel].label}` : ''}`
+    `Detectado: ${fmt(parsed.amount)}${parsed.channel ? ` · ${CHANNELS[parsed.channel].label}` : ''}`
   );
 }
 
@@ -2676,7 +2885,7 @@ function baseRefreshTxFormFields(presetData = {}) {
       .join('');
     targetSel.innerHTML = state.accounts
       .filter((a) => a.kind === 'credit' && a.strategy !== 'cancelled')
-      .map((a) => `<option value="${a.id}">${esc(accountDisplayName(a))} (${formatPEN(a.balance)}${a.usdDebt ? ` + $${a.usdDebt.toFixed(2)}` : ''})</option>`)
+      .map((a) => `<option value="${a.id}">${esc(accountDisplayName(a))} (${fmt(a.balance)}${a.usdDebt ? ` + $${a.usdDebt.toFixed(2)}` : ''})</option>`)
       .join('');
     if (presetData.targetAccountId) targetSel.value = presetData.targetAccountId;
     presetsWrap.innerHTML = '';
@@ -2690,11 +2899,11 @@ function baseRefreshTxFormFields(presetData = {}) {
         : state.accounts.filter((a) => a.strategy !== 'cancelled');
 
     accountSel.innerHTML = eligibleAccounts
-      .map((a) => `<option value="${a.id}">${a.name.replace('Tarjeta ', '').replace(' (Sueldo + Grati)', '')}</option>`)
+      .map((a) => `<option value="${a.id}">${esc(a.name.replace('Tarjeta ', '').replace(' (Sueldo + Grati)', ''))}</option>`)
       .join('');
     if (presetData.accountId) accountSel.value = presetData.accountId;
 
-    const baseCats = CATEGORIES[currentTxType] || [];
+    const baseCats = getCategoriesFor(state, currentTxType) || [];
     const catList =
       presetData.category && !baseCats.includes(presetData.category)
         ? [presetData.category, ...baseCats]
@@ -2702,31 +2911,43 @@ function baseRefreshTxFormFields(presetData = {}) {
     catSel.innerHTML = catList.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
     if (presetData.category) catSel.value = presetData.category;
 
+    const sym = curSym();
     if (currentTxType === 'income') {
+      const paydayChips = (Array.isArray(state.paydays) ? state.paydays : [])
+        .filter((p) => Number(p.amount) > 0)
+        .slice(0, 2)
+        .map((p) => {
+          const payload = JSON.stringify({ amount: Number(p.amount), desc: p.label, cat: 'Sueldo' });
+          return `<button type="button" class="chip" data-preset='${esc(payload)}'>${esc(p.label)} (${sym} ${Number(p.amount).toLocaleString('es-PE')})</button>`;
+        })
+        .join('');
+      const hasTips = state.accounts.some((a) => a.id === 'debit-tips');
+      const tipChip = hasTips
+        ? `<button type="button" class="chip" data-preset='{"amount":20,"desc":"Propina","cat":"Propinas","acc":"debit-tips"}'>Propina (${sym} 20)</button>`
+        : '';
       presetsWrap.innerHTML = `
-        <button type="button" class="chip" data-preset='{"amount":630,"desc":"Sueldo 35%","cat":"Sueldo"}'>Sueldo 35% (630)</button>
-        <button type="button" class="chip" data-preset='{"amount":1170,"desc":"Sueldo 65%","cat":"Sueldo"}'>Sueldo 65% (1,170)</button>
-        <button type="button" class="chip" data-preset='{"amount":100,"desc":"Extra","cat":"Trabajo extra"}'>Extra (100)</button>
-        <button type="button" class="chip" data-preset='{"amount":20,"desc":"Propina","cat":"Propinas","acc":"debit-tips"}'>Propina (20)</button>
+        ${paydayChips}
+        <button type="button" class="chip" data-preset='{"amount":100,"desc":"Extra","cat":"Trabajo extra"}'>Extra (${sym} 100)</button>
+        ${tipChip}
       `;
     } else {
       presetsWrap.innerHTML = `
-        <button type="button" class="chip" data-preset='{"amount":15,"desc":"Menú","cat":"Comida"}'>Menú S/15</button>
-        <button type="button" class="chip" data-preset='{"amount":6,"desc":"Pasaje","cat":"Transporte"}'>Pasaje S/6</button>
+        <button type="button" class="chip" data-preset='{"amount":15,"desc":"Menú","cat":"Comida"}'>Menú ${sym}15</button>
+        <button type="button" class="chip" data-preset='{"amount":6,"desc":"Pasaje","cat":"Transporte"}'>Pasaje ${sym}6</button>
       `;
     }
   }
   updateAccountHint();
 }
 
-function openCardModal(cardId = null) {
+function openCardModal(cardId = null, presetKind = 'credit') {
   const modal = document.getElementById('cardModal');
   modal.hidden = false;
   const card = cardId ? state.accounts.find((a) => a.id === cardId) : null;
 
   document.getElementById('cardId').value = card ? card.id : '';
   document.getElementById('cardName').value = card ? card.name : '';
-  document.getElementById('cardKind').value = card ? card.kind : 'credit';
+  document.getElementById('cardKind').value = card ? card.kind : presetKind;
   document.getElementById('cardBalance').value = card ? card.balance : 0;
   document.getElementById('cardLimit').value = card ? card.limit : 0;
   document.getElementById('cardDueDay').value = card?.dueDay || 12;
@@ -2734,16 +2955,43 @@ function openCardModal(cardId = null) {
   document.getElementById('cardStrategy').value = card?.strategy || 'active';
   document.getElementById('cardBank').value = card?.bank || '';
   document.getElementById('cardWallet').value = card?.wallet || '';
+
+  const presetsWrap = document.getElementById('cardQuickPresets');
+  if (presetsWrap) {
+    presetsWrap.hidden = !!card;
+    if (!card) {
+      presetsWrap.innerHTML = CARD_QUICK_PRESETS.map(
+        (p, i) => `<button type="button" class="chip" data-card-preset="${i}">${esc(p.label)}</button>`
+      ).join('');
+      presetsWrap.querySelectorAll('[data-card-preset]').forEach((btn) => {
+        btn.onclick = () => {
+          const p = CARD_QUICK_PRESETS[Number(btn.dataset.cardPreset)];
+          if (!p) return;
+          document.getElementById('cardName').value = p.name;
+          document.getElementById('cardKind').value = p.kind;
+          document.getElementById('cardBank').value = p.bank || '';
+          document.getElementById('cardWallet').value = p.wallet || '';
+          toggleCardFields();
+          haptic();
+          document.getElementById('cardBalance')?.focus();
+        };
+      });
+    }
+  }
+
   toggleCardFields();
 }
 
 function toggleCardFields() {
   const isCredit = document.getElementById('cardKind').value === 'credit';
+  const sym = curSym();
   document.getElementById('cardLimitWrap').hidden = !isCredit;
   document.getElementById('cardCreditExtras').hidden = !isCredit;
   document.getElementById('cardStatusWrap').hidden = !isCredit;
   document.getElementById('cardBankExtras').hidden = isCredit;
-  document.getElementById('cardBalanceLabel').textContent = isCredit ? 'Deuda (S/)' : 'Saldo (S/)';
+  document.getElementById('cardBalanceLabel').textContent = isCredit ? `Deuda (${sym})` : `Saldo (${sym})`;
+  const limitLabel = document.querySelector('#cardLimitWrap span');
+  if (limitLabel) limitLabel.textContent = `Línea (${sym})`;
 }
 
 // ---------- RENDER & EVENTS ----------
@@ -2752,7 +3000,7 @@ function render() {
   applyTheme(state.theme, false);
   updateSyncStatusUI();
 
-  const firstName = (session?.displayName || session?.username || 'Paolo').split(' ')[0];
+  const firstName = (session?.displayName || session?.username || 'Usuario').split(' ')[0];
   viewTitle.textContent =
     currentView === 'dashboard' ? `Hola, ${firstName}` : VIEW_TITLES[currentView] || 'Mi Wallet';
 
@@ -2799,6 +3047,92 @@ function render() {
 }
 
 function bindViewEvents() {
+  const dismissOnboardingBtn = document.getElementById('dismissOnboardingBtn');
+  if (dismissOnboardingBtn) {
+    dismissOnboardingBtn.onclick = () => {
+      updatePreferences(state, { onboardingDismissed: true }, activeUser());
+      haptic();
+      render();
+    };
+  }
+
+  document.querySelectorAll('[data-onboard-step]').forEach((btn) => {
+    btn.onclick = () => {
+      const step = btn.dataset.onboardStep;
+      haptic();
+      if (step === 'bank') openCardModal(null, 'debit');
+      else if (step === 'card') openCardModal(null, 'credit');
+      else if (step === 'payday') openPaydaysModal();
+      else if (step === 'tx') openTxModal('expense');
+    };
+  });
+
+  const cfoOpenPaydaysBtn = document.getElementById('cfoOpenPaydaysBtn');
+  if (cfoOpenPaydaysBtn) {
+    cfoOpenPaydaysBtn.onclick = () => openPaydaysModal();
+  }
+
+  document.querySelectorAll('[data-accent-choice]').forEach((btn) => {
+    btn.onclick = () => {
+      const accent = btn.dataset.accentChoice;
+      updatePreferences(state, { accent }, activeUser());
+      applyTheme(state.theme, false);
+      haptic();
+      const found = ACCENT_OPTIONS.find((a) => a.id === accent);
+      showToast(`Acento: ${found ? found.label : accent}`);
+      render();
+    };
+  });
+
+  const toggleWalletsSwitch = document.getElementById('toggleWalletsSwitch');
+  if (toggleWalletsSwitch) {
+    toggleWalletsSwitch.onchange = (e) => {
+      const enabled = !!e.target.checked;
+      updatePreferences(state, { enableWallets: enabled }, activeUser());
+      haptic();
+      showToast(enabled ? 'Yape / Plin activado' : 'Yape / Plin ocultado');
+      render();
+    };
+  }
+
+  document.querySelectorAll('[data-cat-tab]').forEach((btn) => {
+    btn.onclick = () => {
+      catTab = btn.dataset.catTab === 'income' ? 'income' : 'expense';
+      haptic();
+      render();
+    };
+  });
+
+  document.querySelectorAll('[data-del-cat]').forEach((btn) => {
+    btn.onclick = () => {
+      const res = removeCustomCategory(state, catTab, btn.dataset.delCat, activeUser());
+      if (!res.ok) {
+        showToast(res.reason || 'No se pudo eliminar');
+        return;
+      }
+      haptic();
+      showToast('Categoría eliminada');
+      render();
+    };
+  });
+
+  const addCustomCatForm = document.getElementById('addCustomCatForm');
+  if (addCustomCatForm) {
+    addCustomCatForm.onsubmit = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('newCatInput');
+      const val = inp ? inp.value.trim() : '';
+      const res = addCustomCategory(state, catTab, val, activeUser());
+      if (!res.ok) {
+        showToast(res.reason || 'Categoría inválida');
+        return;
+      }
+      haptic(12);
+      showToast(`Agregada: ${val}`);
+      render();
+    };
+  }
+
   const shiftMonth = (delta) => {
     const [y, m] = selectedMonth.split('-').map(Number);
     const d = new Date(y, m - 1 + delta, 1);
@@ -3051,14 +3385,14 @@ function bindViewEvents() {
     row.onclick = () => {
       const cat = row.dataset.editBudget;
       const cur = (state.categoryBudgets || {})[cat] || 0;
-      const next = prompt(`Tope mensual para "${cat}" (S/):`, String(cur));
+      const next = prompt(`Tope mensual para "${cat}" (${curSym()}):`, String(cur));
       if (next === null) return;
       const num = Number(next);
       if (!Number.isFinite(num) || num < 0) return;
       state.categoryBudgets = { ...(state.categoryBudgets || {}), [cat]: Math.round(num * 100) / 100 };
       saveState(state, activeUser());
       haptic();
-      showToast(`Tope ${cat}: ${formatPEN(num)}`);
+      showToast(`Tope ${cat}: ${fmt(num)}`);
       render();
     };
   });
@@ -3084,7 +3418,7 @@ function bindViewEvents() {
     const amt = Number(val) || 0;
     if (simRange) simRange.value = amt;
     const lbl = document.getElementById('simLiveAmount');
-    if (lbl) lbl.textContent = formatPEN(amt);
+    if (lbl) lbl.textContent = fmt(amt);
     const res = evaluatePurchase(state, 'Simulación', amt);
     const out = document.getElementById('cfoAuditOutput');
     if (res && out) {
@@ -3102,61 +3436,43 @@ function bindViewEvents() {
     chip.onclick = () => updateSim(chip.dataset.simVal);
   });
 
-  document.querySelectorAll('[data-payday]').forEach((btn) => {
+  document.querySelectorAll('[data-payday-idx]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const mode = btn.dataset.payday;
+      const paydays = Array.isArray(state.paydays) ? [...state.paydays].sort((a, b) => a.day - b.day) : [];
+      const p = paydays[Number(btn.dataset.paydayIdx)];
       const out = document.getElementById('paydayOutput');
-      if (mode === '22') {
-        out.innerHTML = `
-          <div class="verdict-box approved">
-            <strong>Día 22 · S/ 630.00</strong>
-            <div class="split-bar">
-              <div style="width:16%;background:var(--warn)"></div>
-              <div style="width:84%;background:var(--accent)"></div>
-            </div>
-            <p class="kpi-sub">S/ 100 ahorro (16%) · S/ 530 gastos (84%).</p>
-            <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPay22">Registrar S/ 630</button>
-          </div>`;
-        document.getElementById('regPay22').onclick = () =>
+      if (!p || !out) return;
+      const amt = Number(p.amount) || 0;
+      const saveAmt = +(amt * 0.15).toFixed(2);
+      const m = getMetrics(state);
+      const debtAlloc = amt > 0 ? Math.min(+(amt * 0.3).toFixed(2), m.liquidateDebtPEN || 0) : 0;
+      const freeAmt = Math.max(0, +(amt - saveAmt - debtAlloc).toFixed(2));
+      const savePct = amt > 0 ? Math.round((saveAmt / amt) * 100) : 15;
+      const debtPct = amt > 0 ? Math.round((debtAlloc / amt) * 100) : 0;
+      const freePct = Math.max(0, 100 - savePct - debtPct);
+
+      out.innerHTML = `
+        <div class="verdict-box approved">
+          <strong>Día ${p.day} · ${esc(p.label)}${amt > 0 ? ` · ${fmt(amt)}` : ''}</strong>
+          <div class="split-bar">
+            ${debtPct > 0 ? `<div style="width:${debtPct}%;background:var(--primary)"></div>` : ''}
+            <div style="width:${savePct}%;background:var(--warn)"></div>
+            <div style="width:${freePct}%;background:var(--accent)"></div>
+          </div>
+          <p class="kpi-sub">
+            ${debtAlloc > 0 ? `Deuda: ${fmt(debtAlloc)} · ` : ''}Ahorro: ${fmt(saveAmt)} (${savePct}%) · Gastos: ${fmt(freeAmt)} (${freePct}%).
+          </p>
+          <button type="button" class="btn btn-sm btn-ink" style="margin-top:8px" id="regDynamicPaydayBtn">
+            ${amt > 0 ? `Registrar ${fmt(amt)}` : 'Registrar ingreso'}
+          </button>
+        </div>`;
+      const regBtn = document.getElementById('regDynamicPaydayBtn');
+      if (regBtn) {
+        regBtn.onclick = () =>
           openTxModal('income', {
-            amount: 630,
-            desc: 'Sueldo 35%',
+            amount: amt > 0 ? amt : undefined,
+            desc: p.label,
             category: 'Sueldo'
-          });
-      } else if (mode === '7') {
-        out.innerHTML = `
-          <div class="verdict-box approved">
-            <strong>Día 7 · S/ 1,170.00</strong>
-            <div class="split-bar">
-              <div style="width:23%;background:var(--primary)"></div>
-              <div style="width:13%;background:var(--warn)"></div>
-              <div style="width:64%;background:var(--accent)"></div>
-            </div>
-            <p class="kpi-sub">Paga iO (≤ S/ 270) · S/ 150 ahorro · S/ 750 gastos.</p>
-            <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPay7">Registrar S/ 1,170</button>
-          </div>`;
-        document.getElementById('regPay7').onclick = () =>
-          openTxModal('income', {
-            amount: 1170,
-            desc: 'Sueldo 65%',
-            category: 'Sueldo'
-          });
-      } else {
-        out.innerHTML = `
-          <div class="verdict-box approved">
-            <strong>Extra · S/ 200.00</strong>
-            <div class="split-bar">
-              <div style="width:83%;background:var(--accent)"></div>
-              <div style="width:17%;background:var(--primary)"></div>
-            </div>
-            <p class="kpi-sub">S/ 200 a cuenta principal · propinas aparte.</p>
-            <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPayMozo">Registrar S/ 200</button>
-          </div>`;
-        document.getElementById('regPayMozo').onclick = () =>
-          openTxModal('income', {
-            amount: 200,
-            desc: 'Ingreso extra',
-            category: 'Trabajo extra'
           });
       }
     });
@@ -3214,11 +3530,14 @@ function bindViewEvents() {
   if (cfoParamsForm) {
     cfoParamsForm.onsubmit = (e) => {
       e.preventDefault();
-      state.fixedCommitmentsRemaining = Number(document.getElementById('paramFixed').value) || 0;
-      state.emergencyGoal = Number(document.getElementById('paramGoal').value) || 1000;
-      state.usdRate = Number(document.getElementById('paramUsd').value) || USD_RATE_EST;
-      saveState(state, activeUser());
-      showToast('Guardado');
+      const currency = document.getElementById('paramCurrency')?.value === 'USD' ? 'USD' : 'PEN';
+      const usdRate = Number(document.getElementById('paramUsd').value) || USD_RATE_EST;
+      const emergencyGoal = Math.max(0, Number(document.getElementById('paramGoal').value) || 0);
+      const dailyWorkRef = Math.max(0, Number(document.getElementById('paramDailyRef')?.value) || 0);
+      state.fixedCommitmentsRemaining = Math.max(0, Number(document.getElementById('paramFixed').value) || 0);
+      updatePreferences(state, { currency, usdRate, emergencyGoal, dailyWorkRef }, activeUser());
+      haptic(12);
+      showToast('Preferencias guardadas');
       render();
     };
   }
@@ -3312,7 +3631,7 @@ function bindViewEvents() {
         state =
           activeUser() === 'pcavero'
             ? createInitialState()
-            : createBlankUserState(session?.displayName || activeUser(), 0);
+            : createBlankUserState(session?.displayName || activeUser(), 0, state.currency || 'PEN');
         saveState(state, activeUser());
         showToast('Datos reiniciados');
         render();
@@ -3322,14 +3641,15 @@ function bindViewEvents() {
 }
 
 function renderAuditVerdict(res) {
+  const showDays = Number(state.dailyWorkRef) > 0 && res.mozoDays > 0;
   return `
     <div class="verdict-box ${res.cssClass}">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <strong style="font-size:0.92rem">${res.verdict}</strong>
-        <span class="badge badge-neutral mono">${res.mozoDays.toFixed(1)} días</span>
+        ${showDays ? `<span class="badge badge-neutral mono">${res.mozoDays.toFixed(1)} días</span>` : ''}
       </div>
       <p class="kpi-sub" style="margin-top:6px">${res.reason}</p>
-      <p class="kpi-sub" style="margin-top:4px">Nuevo tope: <strong>${formatPEN(res.newDailyCap)}/día</strong></p>
+      <p class="kpi-sub" style="margin-top:4px">Nuevo tope: <strong>${fmt(res.newDailyCap)}/día</strong></p>
       ${
         res.cssClass !== 'rejected'
           ? `<button type="button" class="btn btn-sm btn-ink" id="simRegisterBtn" data-sim-register="${res.amount}" style="margin-top:10px">Registrar gasto</button>`
@@ -3380,6 +3700,10 @@ if (topbarPrivacyBtn) {
 const topbarBoltBtn = document.getElementById('topbarBoltBtn');
 if (topbarBoltBtn) {
   topbarBoltBtn.onclick = () => {
+    if (state.enableWallets === false) {
+      openTxModal('expense');
+      return;
+    }
     const w =
       state.accounts.find((a) => isOperating(a) && a.wallet === 'yape') ||
       state.accounts.find((a) => isOperating(a) && a.wallet);
@@ -3585,7 +3909,7 @@ function openTxDetail(txId) {
   titleEl.textContent = tx.desc || typeLabel;
   contentEl.innerHTML = `
     <div style="text-align:center;padding:8px 0 4px">
-      <div class="balance-hero tabular ${colorClass}" style="font-size:2rem;font-weight:800;letter-spacing:-0.04em">${maskAmount(`${sign}${formatPEN(tx.amount)}`, state.hideBalance)}</div>
+      <div class="balance-hero tabular ${colorClass}" style="font-size:2rem;font-weight:800;letter-spacing:-0.04em">${maskAmount(`${sign}${fmt(tx.amount)}`, state.hideBalance, state)}</div>
       <div class="kpi-sub">${esc(tx.date)} · ${esc(typeLabel)}</div>
     </div>
     <div class="wallet-card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;font-size:0.84rem">
@@ -3791,7 +4115,7 @@ function openPaydaysModal() {
                         <input type="number" min="1" max="31" required data-pd-day value="${esc(p.day)}" inputmode="numeric" placeholder="15" />
                       </label>
                       <label class="field">
-                        <span>Monto (S/)</span>
+                        <span>Monto (${curSym()})</span>
                         <input type="number" step="0.01" min="0" data-pd-amount value="${esc(p.amount)}" inputmode="decimal" placeholder="1200" />
                       </label>
                     </div>
@@ -3899,12 +4223,13 @@ function openSubModal(subId = null) {
   accSel.value = sub?.accountId || state.accounts[0]?.id || 'debit-main';
 
   const catSel = document.getElementById('subCategory');
+  const expCats = getCategoriesFor(state, 'expense');
   const subCats =
-    sub?.category && !CATEGORIES.expense.includes(sub.category)
-      ? [sub.category, ...CATEGORIES.expense]
-      : CATEGORIES.expense;
+    sub?.category && !expCats.includes(sub.category)
+      ? [sub.category, ...expCats]
+      : expCats;
   catSel.innerHTML = subCats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-  catSel.value = sub?.category || 'Servicios';
+  catSel.value = sub?.category || (expCats.includes('Servicios') ? 'Servicios' : expCats[0] || 'Otros');
 
   const activeIcon = sub?.iconKey || 'phone';
   const activeColor = sub?.color || SUB_ICONS[activeIcon]?.color || '#2563eb';
@@ -3962,13 +4287,13 @@ function openSubDetailModal(subId) {
   const iconObj = SUB_ICONS[sub.iconKey] || SUB_ICONS.custom;
 
   const hide = !!state.hideBalance;
-  const subAmtLabel = sub.currency === 'USD' ? `$ ${sub.amount.toFixed(2)}` : formatPEN(sub.amount);
+  const subAmtLabel = sub.currency === 'USD' ? `$ ${sub.amount.toFixed(2)}` : fmt(sub.amount);
 
   titleEl.textContent = sub.name;
   contentEl.innerHTML = `
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:6px 0">
       <div class="sub-row-icon" style="width:52px;height:52px;border-radius:16px;background:${esc(sub.color || iconObj.color)}">${iconObj.svg}</div>
-      <div class="balance-hero tabular ${hide ? 'balance-masked' : ''}" style="font-size:2rem;margin-top:4px">${maskAmount(subAmtLabel, hide)}</div>
+      <div class="balance-hero tabular ${hide ? 'balance-masked' : ''}" style="font-size:2rem;margin-top:4px">${maskAmount(subAmtLabel, hide, state)}</div>
       <div class="kpi-sub">${esc(formatRelativeDueDate(sub.dateISO, sub.isPaid))} · Día ${sub.billingDay}</div>
     </div>
     <div class="wallet-card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;font-size:0.84rem">
@@ -3977,7 +4302,7 @@ function openSubDetailModal(subId) {
       <div class="list-head"><span class="kpi-sub">Estado (${esc(subMonth)})</span><strong class="${sub.isPaid ? 'text-accent' : ''}">${sub.isPaid ? 'Pagado' : 'Pendiente'}</strong></div>
     </div>
     <button type="button" class="btn ${sub.isPaid ? 'btn-ghost' : 'btn-ink'} btn-full" id="subTogglePaidBtn" style="min-height:46px">
-      ${sub.isPaid ? 'Marcar pendiente' : `Marcar pagado${hide ? '' : ` (${formatPEN(sub.amountPEN)})`}`}
+      ${sub.isPaid ? 'Marcar pendiente' : `Marcar pagado${hide ? '' : ` (${fmt(sub.amountPEN)})`}`}
     </button>
     <button type="button" class="btn btn-ghost btn-full" id="subExportIcsBtn">
       ${SVG.calendar} <span>${sub.isPaid ? 'Recordar próximo (.ics · 48h)' : 'Recordar (.ics · 48h)'}</span>
