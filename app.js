@@ -10,7 +10,7 @@ import {
   registerUser,
   toggleUserActive,
   updatePassword
-} from './auth.js?v=21';
+} from './auth.js?v=22';
 
 import {
   BANKS,
@@ -23,34 +23,45 @@ import {
   getWalletStats,
   isOperating,
   parseWalletMessage
-} from './peru.js?v=21';
+} from './peru.js?v=22';
 
 import {
   USD_RATE_EST,
   addCustomCategory,
+  addGroup,
+  addSpace,
   applyTransaction,
   buildRadarCalendarICS,
   createBlankUserState,
   createInitialState,
+  createInstallmentTransactions,
   currencySymbol,
+  deleteGroup,
+  deleteSpace,
   deleteTransaction,
   evaluatePurchase,
   formatMoney,
   getCashFlowForecast,
   getCategoriesFor,
+  getCategoryDonutData,
   getCfoBriefing,
   getDueRadarAlerts,
+  getGroupSummary,
   getIncomeSplitPlan,
   getMetrics,
   getMonthlySnapshot,
   getPaymentRadar,
+  getSmartComparison,
+  getSpaceTransactions,
   loadState,
   markRadarAlertsNotified,
   maskAmount,
   removeCustomCategory,
   savePaydays,
   saveState,
+  setActiveSpace,
   setRadarAlertsEnabled,
+  suggestCategory,
   syncWithGist,
   updatePreferences,
   updateTransaction,
@@ -58,7 +69,14 @@ import {
   deleteSubscription,
   toggleSubscriptionPaid,
   getSubscriptionsForMonth
-} from './store.js?v=21';
+} from './store.js?v=22';
+
+import {
+  deleteReceipt,
+  getReceipt,
+  hasReceiptSupport,
+  saveReceipt
+} from './receipts.js?v=22';
 
 let session = null;
 let state = createInitialState();
@@ -77,6 +95,13 @@ let catTab = 'expense';
 let selectedSplitPaydayId = null;
 let selectedFcIdx = null;
 let lastForecast = null;
+let pendingReceiptFile = null;
+let activeReceiptObjectUrl = null;
+let activeDetailTxId = null;
+let selectedDonutCategory = null;
+let lastDonutData = null;
+let lastAutoSuggestedCat = '';
+let pendingDeleteReceiptId = null;
 
 const ACCENT_OPTIONS = [
   { id: 'blue', label: 'Azul' },
@@ -132,6 +157,8 @@ function resetFiltersForUserSwitch() {
   selectedSplitPaydayId = null;
   selectedFcIdx = null;
   lastForecast = null;
+  selectedDonutCategory = null;
+  lastDonutData = null;
   saveFilters();
 }
 
@@ -170,6 +197,7 @@ const SVG = {
   calendar: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>`,
   bell: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
   check: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+  clip: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
   spinner: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9" opacity="0.22"/><path d="M12 3a9 9 0 0 1 9 9" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.75s" repeatCount="indefinite"/></path></svg>`
 };
 
@@ -204,20 +232,51 @@ function showToast(msg, undoCallback = null) {
   toastEl.classList.add('show');
   toastTimer = setTimeout(() => {
     toastEl.classList.remove('show');
+    if (pendingDeleteReceiptId) {
+      deleteReceipt(pendingDeleteReceiptId).catch(() => {});
+      pendingDeleteReceiptId = null;
+    }
     lastDeleted = null;
   }, undoCallback ? 5000 : 2500);
 }
 
+function revokeActiveReceiptUrl() {
+  if (activeReceiptObjectUrl) {
+    try {
+      URL.revokeObjectURL(activeReceiptObjectUrl);
+    } catch {
+      // ignore
+    }
+    activeReceiptObjectUrl = null;
+  }
+}
+
+function resetPendingReceipt() {
+  pendingReceiptFile = null;
+  const input = document.getElementById('txReceiptInput');
+  const nameEl = document.getElementById('txReceiptName');
+  if (input) input.value = '';
+  if (nameEl) nameEl.textContent = '';
+}
+
 function handleDeleteTx(txId) {
+  if (pendingDeleteReceiptId && pendingDeleteReceiptId !== txId) {
+    deleteReceipt(pendingDeleteReceiptId).catch(() => {});
+    pendingDeleteReceiptId = null;
+  }
+  const existingTx = state.transactions.find((t) => t.id === txId);
+  const hadReceipt = !!existingTx?.hasReceipt;
   const removed = deleteTransaction(state, txId, activeUser());
   if (!removed) return;
   lastDeleted = removed;
+  if (hadReceipt) pendingDeleteReceiptId = txId;
   haptic(12);
   render();
   showToast('Movimiento eliminado', () => {
     if (!lastDeleted) return;
     const { tx, index } = lastDeleted;
     lastDeleted = null;
+    if (pendingDeleteReceiptId === tx.id) pendingDeleteReceiptId = null;
     applyTransaction(state, tx, activeUser());
     const created = state.transactions.shift();
     if (created) {
@@ -815,7 +874,7 @@ function applyTheme(pref, persist = false) {
   document.documentElement.setAttribute('data-accent', accent);
 
   const meta = document.getElementById('metaThemeColor');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#ffffff' : '#090a0e');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#F2F5F8' : '#0B1F3B');
 
   const btn = document.getElementById('themeToggleBtn');
   if (btn) btn.innerHTML = resolved === 'light' ? SVG.moon : SVG.sun;
@@ -1264,8 +1323,47 @@ function renderWalletsCard() {
     </section>`;
 }
 
+function getScopedSpaceTx() {
+  if (typeof getSpaceTransactions === 'function') {
+    return getSpaceTransactions(state);
+  }
+  const active = state.activeSpaceId || 'personal';
+  if (active === 'all') return state.transactions;
+  return state.transactions.filter((t) => (t.spaceId || 'personal') === active);
+}
+
+function getScopedStateForSpace() {
+  return { ...state, transactions: getScopedSpaceTx() };
+}
+
+function renderSpacesStrip() {
+  const spaces = Array.isArray(state.spaces) && state.spaces.length
+    ? state.spaces
+    : [{ id: 'personal', name: 'Personal', color: '#2F5D8C' }];
+  const activeId = state.activeSpaceId || 'personal';
+  const showAll = spaces.length > 1;
+  return `
+    <div class="spaces-strip" role="tablist" aria-label="Espacios">
+      ${
+        showAll
+          ? `<button type="button" role="tab" aria-selected="${activeId === 'all'}" class="space-pill ${activeId === 'all' ? 'active' : ''}" data-space-id="all">Todos</button>`
+          : ''
+      }
+      ${spaces
+        .map(
+          (sp) => `
+          <button type="button" role="tab" aria-selected="${activeId === sp.id}" class="space-pill ${activeId === sp.id ? 'active' : ''}" data-space-id="${esc(sp.id)}">
+            ${esc(sp.name)}
+          </button>`
+        )
+        .join('')}
+      <button type="button" class="space-add-btn" id="addSpaceBtn" aria-label="Crear espacio">+ Espacio</button>
+    </div>
+  `;
+}
+
 function getScopedTransactions() {
-  return state.transactions.filter((t) => {
+  return getScopedSpaceTx().filter((t) => {
     const accOk =
       txAccountFilter === 'all' ||
       t.accountId === txAccountFilter ||
@@ -1408,16 +1506,128 @@ function renderOnboardingCard() {
   `;
 }
 
+function renderBentoGrid(spaceTx, hide) {
+  const mask = (v) => maskAmount(fmt(v), hide, state);
+  const today = todayISO();
+  const base = new Date();
+
+  // Tile 1: Gastado hoy + 7-day mini bars
+  const last7 = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(base);
+    d.setDate(base.getDate() - i);
+    const offset = d.getTimezoneOffset() * 60000;
+    const iso = new Date(d.getTime() - offset).toISOString().slice(0, 10);
+    const total = spaceTx
+      .filter((t) => t.type === 'expense' && t.date === iso)
+      .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+    last7.push({ iso, total, isToday: iso === today });
+  }
+  const max7 = Math.max(1, ...last7.map((d) => d.total));
+  const spentToday = last7[last7.length - 1]?.total || 0;
+
+  // Expenses in selectedMonth
+  const monthByCat = {};
+  spaceTx
+    .filter((t) => t.type === 'expense' && String(t.date || '').startsWith(selectedMonth))
+    .forEach((t) => {
+      const cat = t.category || 'Otros';
+      monthByCat[cat] = (monthByCat[cat] || 0) + (Number(t.amount) || 0);
+    });
+  const topCats = Object.entries(monthByCat).sort((a, b) => b[1] - a[1]).slice(0, 3);
+
+  // Tile 2: Top 3 budgets
+  const budgets = state.categoryBudgets || {};
+  const budgetEntries = Object.entries(budgets)
+    .filter(([, lim]) => Number(lim) > 0)
+    .sort((a, b) => (monthByCat[b[0]] || 0) / Number(b[1]) - (monthByCat[a[0]] || 0) / Number(a[1]))
+    .slice(0, 3);
+
+  return `
+    <section>
+      <div class="section-header" style="margin-bottom:8px">
+        <h3 class="section-title">Tu día de un vistazo</h3>
+      </div>
+      <div class="bento-grid">
+        <div class="bento-tile">
+          <div class="bento-tile-title">Gastado hoy</div>
+          <div class="bento-tile-val tabular ${hide ? 'balance-masked' : ''}">${mask(spentToday)}</div>
+          <div class="bento-mini-bars" aria-hidden="true">
+            ${last7
+              .map((d) => {
+                const h = d.total > 0 ? Math.max(16, Math.round((d.total / max7) * 100)) : 8;
+                return `<span class="${d.isToday ? 'today' : ''}" style="height:${h}%"></span>`;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <button type="button" class="bento-tile" data-goto="reports" style="text-align:left;cursor:pointer" aria-label="Ver presupuestos">
+          <div class="bento-tile-title">Presupuestos</div>
+          ${
+            budgetEntries.length === 0
+              ? `<div class="bento-tile-sub">Sin topes aún</div>`
+              : `<div class="bento-progress">
+                  ${budgetEntries
+                    .map(([cat, lim]) => {
+                      const spent = monthByCat[cat] || 0;
+                      const pct = Math.min(100, Math.round((spent / Number(lim)) * 100));
+                      const barColor = pct > 95 ? 'var(--danger)' : pct > 75 ? 'var(--warn)' : 'var(--primary)';
+                      return `
+                        <div class="bento-progress-row">
+                          <span>${esc(cat)}</span>
+                          <span class="mono tabular">${pct}%</span>
+                        </div>
+                        <div class="progress-track" style="height:4px">
+                          <div class="progress-fill" style="width:${pct}%;background:${barColor}"></div>
+                        </div>`;
+                    })
+                    .join('')}
+                </div>`
+          }
+        </button>
+
+        <button type="button" class="bento-tile" data-goto="reports" style="text-align:left;cursor:pointer" aria-label="Ver categorías con más gasto">
+          <div class="bento-tile-title">Más gastaste</div>
+          ${
+            topCats.length === 0
+              ? `<div class="bento-tile-sub">Sin gastos aún</div>`
+              : `<div class="bento-progress">
+                  ${topCats
+                    .map(
+                      ([cat, val], idx) => `
+                      <div class="bento-rank-row">
+                        <span>${idx + 1}. ${esc(cat)}</span>
+                        <span class="${hide ? 'balance-masked' : ''}">${mask(val)}</span>
+                      </div>`
+                    )
+                    .join('')}
+                </div>`
+          }
+        </button>
+
+        <button type="button" class="bento-cta-tile" id="bentoNewTxBtn" aria-label="Nuevo gasto">
+          <span class="bento-cta-plus" aria-hidden="true">${SVG.plus}</span>
+          <span>Nuevo gasto</span>
+        </button>
+      </div>
+    </section>
+  `;
+}
+
 function renderDashboard() {
   const m = getMetrics(state);
-  const snap = getMonthlySnapshot(state, selectedMonth);
+  const spaceTx = getScopedSpaceTx();
+  const scopedState = { ...state, transactions: spaceTx };
+  const snap = getMonthlySnapshot(scopedState, selectedMonth);
+  const comp = getSmartComparison(scopedState, selectedMonth);
   const hide = state.hideBalance;
   const mask = (v) => maskAmount(fmt(v), hide, state);
   const walletsEnabled = state.enableWallets !== false;
   const urgentCards = state.accounts.filter(
     (a) => a.kind === 'credit' && a.strategy !== 'cancelled' && a.balance > 0
   );
-  const recentTx = state.transactions.slice(0, 5);
+  const recentTx = spaceTx.slice(0, 5);
   const decCoveragePct = m.mainLiquid > 0 ? (m.urgentDecDebt / m.mainLiquid) * 100 : 0;
 
   const [sY, sM] = selectedMonth.split('-').map(Number);
@@ -1432,11 +1642,16 @@ function renderDashboard() {
     snap.vsPrevPct === null ? '—' : `${snap.vsPrevPct > 0 ? '+' : ''}${snap.vsPrevPct}%`;
   const vsPrevSub = snap.vsPrevPct === null ? 'sin datos' : 'gastos';
 
+  const compareText = hide
+    ? (Number(comp?.diffSavings) >= 0 ? 'Vas mejor que el mes pasado' : 'Comparativa oculta por privacidad')
+    : (comp?.headline || 'Registra movimientos para comparar tu mes');
+
   return `
+    ${renderSpacesStrip()}
     ${renderOnboardingCard()}
 
-    <!-- Balance Hero Card -->
-    <section class="patrimonio-card">
+    <!-- Tambo Navy Hero Card -->
+    <section class="tambo-hero-card">
       <div class="patrimonio-label">Balance total</div>
       <div class="patrimonio-amount" ${hide ? '' : `data-count-to="${m.netWorth}"`}>${mask(m.netWorth)}</div>
       <div class="patrimonio-cols">
@@ -1450,10 +1665,15 @@ function renderDashboard() {
         </div>
         <div>
           <div class="patrimonio-col-label">Deudas</div>
-          <div class="patrimonio-col-val text-danger">${mask(m.totalDebtPEN)}</div>
+          <div class="patrimonio-col-val">${mask(m.totalDebtPEN)}</div>
         </div>
       </div>
+      <div class="tambo-compare-banner" role="status">
+        <span>${esc(compareText)}</span>
+      </div>
     </section>
+
+    ${renderBentoGrid(spaceTx, hide)}
 
     <!-- 4 Action Tiles -->
     <section class="quick-actions-grid">
@@ -1673,12 +1893,20 @@ function renderTxRow(tx) {
     shortSub = accShort || chLabel || tx.category || '';
   }
 
+  const metaBadges = [];
+  if (tx.installmentTotal > 1) {
+    metaBadges.push(`<span class="badge badge-primary" style="font-size:0.62rem;padding:1px 6px">Cuota ${tx.installmentIndex || 1}/${tx.installmentTotal}</span>`);
+  }
+  if (tx.hasReceipt) {
+    metaBadges.push(`<span class="tx-receipt-ind" title="Con comprobante" aria-label="Con comprobante">${SVG.clip}</span>`);
+  }
+
   return `
     <div class="tx-row tx-row-tap" data-open-tx="${tx.id}" role="button" tabindex="0">
       <div class="tx-left">
         <div class="tx-icon" style="background:${vis.bg};color:${vis.fg}">${vis.svg}</div>
         <div class="tx-meta">
-          <div class="tx-desc">${esc(tx.desc)}</div>
+          <div class="tx-desc">${esc(tx.desc)} ${metaBadges.join(' ')}</div>
           <div class="tx-sub">${esc(shortSub)}</div>
         </div>
       </div>
@@ -1690,7 +1918,7 @@ function renderTxRow(tx) {
 }
 
 function getFilteredTransactions(searchQuery = '') {
-  return state.transactions.filter((t) => {
+  return getScopedSpaceTx().filter((t) => {
     const monthOk = !selectedMonth || t.date.startsWith(selectedMonth);
     const typeOk = txFilterType === 'all' || t.type === txFilterType;
     const accOk =
@@ -1784,11 +2012,13 @@ function renderTransactions() {
   sanitizeFiltersForState();
   const hide = !!state.hideBalance;
   const mask = (v) => maskAmount(fmt(v), hide, state);
-  const snap = getMonthlySnapshot(state, selectedMonth);
+  const snap = getMonthlySnapshot(getScopedStateForSpace(), selectedMonth);
   const list = getFilteredTransactions(txSearchQuery);
   const activeFilterCount = getActiveTxFilterCount();
 
   return `
+    ${renderSpacesStrip()}
+
     <div class="month-switcher">
       <button type="button" class="month-arrow" id="prevMonthBtn" aria-label="Mes anterior">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -2086,8 +2316,11 @@ function renderCards() {
         .map(
           (d) => `
           <div class="bank-visual ${getBrandClass(d)}" style="min-height:146px;${bankStyle(d)}">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <span class="bank-glass-pill">${esc(debitPillLabel(d))}</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                <span class="bank-glass-pill">${esc(debitPillLabel(d))}</span>
+                ${d.includeInAvailable === false ? `<span class="bank-glass-pill" style="background:rgba(15,23,42,0.45)">Excluida del disponible</span>` : ''}
+              </div>
               ${SVG.chip}
             </div>
             <div style="margin:10px 0">
@@ -2699,6 +2932,143 @@ function renderCFO() {
 
 // ---------- VIEW 5: REPORTES & AJUSTES ----------
 
+const AI_IMPORT_PROMPT = `Convierte mi archivo Excel/CSV bancario al formato JSON de Mi Wallet.
+Responde ÚNICAMENTE con un JSON válido (sin texto adicional) con esta estructura:
+
+{
+  "transactions": [
+    {
+      "type": "expense",
+      "amount": 25.50,
+      "date": "2026-12-20",
+      "desc": "Almuerzo",
+      "accountId": "debit-main",
+      "targetAccountId": null,
+      "category": "Comida",
+      "channel": "card",
+      "counterparty": ""
+    }
+  ]
+}
+
+Reglas:
+- type: "expense" (gasto/cargo), "income" (ingreso/abono), "transfer" o "payment".
+- amount: número positivo con hasta 2 decimales.
+- date: formato YYYY-MM-DD.
+- category: usa una de estas si aplica: Comida, Transporte, Servicios, Casa, Salud, Ocio, Pequeños gastos, Otros, Sueldo, Trabajo extra, Propinas, Bono, Otros ingresos.
+- channel: "yape", "plin", "card", "cash", "transfer" o "deposit".
+- accountId: "debit-main" (débito) o el id de tu tarjeta.
+- Aquí tienes mis movimientos:
+[PEGA TU CSV / EXCEL AQUÍ]`;
+
+function renderCategoryDonut(monthKey, hide) {
+  const donut = getCategoryDonutData(state, monthKey);
+  lastDonutData = donut;
+  const segments = Array.isArray(donut?.segments) ? donut.segments : [];
+  const total = Number(donut?.total) || 0;
+  const mask = (v) => maskAmount(fmt(v), hide, state);
+
+  if (segments.length === 0 || total <= 0) {
+    return `<p class="kpi-sub">Registra gastos para ver tu resumen.</p>`;
+  }
+
+  if (selectedDonutCategory && !segments.some((s) => s.category === selectedDonutCategory)) {
+    selectedDonutCategory = null;
+  }
+
+  const r = 64;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  const circles = segments
+    .map((seg) => {
+      const pct = Math.max(0, Number(seg.pct) || 0);
+      const len = Math.max(2, (pct / 100) * c);
+      const dashOffset = -offset;
+      offset += (pct / 100) * c;
+      const isDim = selectedDonutCategory && selectedDonutCategory !== seg.category;
+      const isSel = selectedDonutCategory === seg.category;
+      return `<circle
+        class="${isSel ? 'active' : ''}"
+        cx="90" cy="90" r="${r}"
+        fill="none"
+        stroke="${esc(seg.color)}"
+        stroke-width="${isSel ? 22 : 17}"
+        stroke-dasharray="${len.toFixed(2)} ${Math.max(0, c - len).toFixed(2)}"
+        stroke-dashoffset="${dashOffset.toFixed(2)}"
+        opacity="${isDim ? 0.28 : 1}"
+        data-donut-cat="${esc(seg.category)}"
+      />`;
+    })
+    .join('');
+
+  const activeSeg = selectedDonutCategory
+    ? segments.find((s) => s.category === selectedDonutCategory)
+    : null;
+  const centerLabel = activeSeg ? activeSeg.category : 'Total';
+  const centerVal = activeSeg ? activeSeg.amount : total;
+
+  return `
+    <div class="donut-wrap">
+      <div class="donut-svg-box">
+        <svg viewBox="0 0 180 180" class="donut-svg" role="img" aria-label="Gastos por categoría">
+          <circle cx="90" cy="90" r="${r}" fill="none" stroke="var(--border)" stroke-width="17" opacity="0.4" />
+          ${circles}
+        </svg>
+        <div class="donut-center" id="donutCenterText">
+          <span class="donut-center-label">${esc(centerLabel)}</span>
+          <span class="donut-center-val tabular ${hide ? 'balance-masked' : ''}">${mask(centerVal)}</span>
+        </div>
+      </div>
+      <div class="donut-legend">
+        ${segments
+          .map((seg) => {
+            const isSel = selectedDonutCategory === seg.category;
+            return `
+              <button type="button" class="donut-row ${isSel ? 'active' : ''}" data-donut-cat="${esc(seg.category)}">
+                <span class="donut-row-left">
+                  <span class="donut-dot" style="background:${esc(seg.color)}"></span>
+                  <span class="donut-row-name">${esc(seg.category)}</span>
+                </span>
+                <span class="donut-row-pct">${Number(seg.pct).toFixed(0)}%</span>
+                <span class="donut-row-val ${hide ? 'balance-masked' : ''}">${mask(seg.amount)}</span>
+              </button>`;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+function updateDonutHighlight(category) {
+  selectedDonutCategory = selectedDonutCategory === category ? null : category;
+  const donut = lastDonutData;
+  if (!donut) return;
+  const hide = !!state.hideBalance;
+  const mask = (v) => maskAmount(fmt(v), hide, state);
+  const activeSeg = selectedDonutCategory
+    ? donut.segments.find((s) => s.category === selectedDonutCategory)
+    : null;
+
+  document.querySelectorAll('circle[data-donut-cat]').forEach((circle) => {
+    const isSel = selectedDonutCategory === circle.dataset.donutCat;
+    const isDim = selectedDonutCategory && !isSel;
+    circle.setAttribute('stroke-width', isSel ? '22' : '17');
+    circle.setAttribute('opacity', isDim ? '0.28' : '1');
+    circle.classList.toggle('active', isSel);
+  });
+  document.querySelectorAll('.donut-row[data-donut-cat]').forEach((row) => {
+    row.classList.toggle('active', selectedDonutCategory === row.dataset.donutCat);
+  });
+
+  const center = document.getElementById('donutCenterText');
+  if (center) {
+    center.innerHTML = `
+      <span class="donut-center-label">${esc(activeSeg ? activeSeg.category : 'Total')}</span>
+      <span class="donut-center-val tabular ${hide ? 'balance-masked' : ''}">${mask(activeSeg ? activeSeg.amount : donut.total)}</span>
+    `;
+  }
+}
+
 function renderReports() {
   const m = getMetrics(state);
   const hide = !!state.hideBalance;
@@ -2709,17 +3079,14 @@ function renderReports() {
   const monthKey = selectedMonth || todayISO().slice(0, 7);
 
   const byCat = {};
-  let totalSpent = 0;
   state.transactions
     .filter((t) => t.type === 'expense' && t.date.startsWith(monthKey))
     .forEach((t) => {
       byCat[t.category] = (byCat[t.category] || 0) + t.amount;
-      totalSpent += t.amount;
     });
-  const entries = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
-  const maxVal = entries.length ? entries[0][1] : 1;
   const budgets = state.categoryBudgets || {};
   const budgetCats = Object.keys(budgets);
+  const groupSummary = getGroupSummary(state);
 
   const { token, gistId, lastSync } = state.syncConfig || {};
   const themePref = state.theme || 'light';
@@ -2888,34 +3255,48 @@ function renderReports() {
           <h3 class="card-title">Por categoría</h3>
           <button class="btn btn-sm btn-ghost" id="exportCsvBtn">CSV</button>
         </div>
-        ${
-          entries.length === 0
-            ? `<p class="kpi-sub">Registra gastos para ver tu resumen.</p>`
-            : `<div>
-                ${entries
-                  .map(([cat, val], i) => {
-                    const pct = totalSpent > 0 ? (val / totalSpent) * 100 : 0;
-                    return `
-                      <div class="ranked-row">
-                        <div>
-                          <div style="font-size:0.84rem;font-weight:600">${i + 1}. ${esc(cat)}</div>
-                          <div class="progress-track" style="margin-top:5px">
-                            <div class="progress-fill" style="width:${(val / maxVal) * 100}%;background:var(--primary)"></div>
-                          </div>
-                        </div>
-                        <div style="text-align:right">
-                          <div class="mono" style="font-size:0.88rem;font-weight:700">${fmt(val)}</div>
-                          <div class="kpi-sub">${pct.toFixed(0)}%</div>
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join('')}
-              </div>`
-        }
+        ${renderCategoryDonut(monthKey, hide)}
       </div>
 
       <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Grupos de gasto</h3>
+          <button type="button" class="btn btn-sm btn-ghost" id="addGroupFromReportsBtn">+ Grupo</button>
+        </div>
+        ${
+          groupSummary.length === 0
+            ? `<p class="kpi-sub">Crea un grupo (ej. "Viaje Cusco") para agrupar gastos y ver el total acumulado.</p>`
+            : `<div class="list-stack">
+                ${groupSummary
+                  .map(
+                    (g) => `
+                  <div class="tx-row">
+                    <div class="tx-left">
+                      <span class="donut-dot" style="background:${esc(g.color || '#2F5D8C')};width:12px;height:12px;flex-shrink:0"></span>
+                      <div class="tx-meta">
+                        <div class="tx-desc">${esc(g.name)}</div>
+                        <div class="tx-sub">${g.count} ${g.count === 1 ? 'movimiento' : 'movimientos'}</div>
+                      </div>
+                    </div>
+                    <div class="tx-right" style="gap:8px">
+                      <span class="tx-amount tabular ${hide ? 'balance-masked' : ''}">${mask(g.total)}</span>
+                      <button type="button" class="tx-del" data-del-group="${esc(g.id)}" aria-label="Eliminar grupo ${esc(g.name)}">${SVG.trash}</button>
+                    </div>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+        }
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
+        <details class="apple-disclosure">
+          <summary>Importar con IA (Prompt copiable)</summary>
+          <p class="kpi-sub" style="margin:8px 0">Copia este prompt y pégalo en ChatGPT, Claude o Gemini junto a tu Excel/CSV bancario.</p>
+          <pre class="prompt-code-box" id="aiImportPromptBox">${esc(AI_IMPORT_PROMPT)}</pre>
+          <button type="button" class="btn btn-ink btn-sm btn-full" id="copyAiPromptBtn" style="margin-top:8px">Copiar prompt</button>
+        </details>
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
         <div class="card-header">
           <h3 class="card-title">Cuenta (${usersCount})</h3>
           <span class="badge badge-primary">@${esc(activeUser())}</span>
@@ -3060,12 +3441,39 @@ function updateAccountHint() {
   }
 }
 
+function populateTxGroups(selectedGroupId = '') {
+  const sel = document.getElementById('txGroup');
+  if (!sel) return;
+  const groups = Array.isArray(state.groups) ? state.groups : [];
+  sel.innerHTML =
+    `<option value="">Sin grupo</option>` +
+    groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('');
+  sel.value = selectedGroupId && groups.some((g) => g.id === selectedGroupId) ? selectedGroupId : '';
+}
+
+function updateInstallmentsVisibility() {
+  const wrap = document.getElementById('txInstallmentsWrap');
+  const sel = document.getElementById('txInstallments');
+  const isEditing = !!document.getElementById('txEditId')?.value;
+  if (wrap) wrap.hidden = currentTxType !== 'expense' || isEditing;
+  if (sel && (currentTxType !== 'expense' || isEditing)) sel.value = '1';
+}
+
 function openTxModal(presetType = 'expense', presetData = {}) {
   currentTxType = presetType;
   const modal = document.getElementById('txModal');
   modal.hidden = false;
   const editEl = document.getElementById('txEditId');
   if (editEl) editEl.value = presetData.editId || '';
+  lastAutoSuggestedCat = '';
+  resetPendingReceipt();
+
+  const receiptBtn = document.getElementById('txReceiptBtn');
+  if (receiptBtn) {
+    const supported = hasReceiptSupport();
+    receiptBtn.disabled = !supported;
+    receiptBtn.title = supported ? 'Adjuntar imagen o PDF' : 'IndexedDB no disponible';
+  }
 
   const titles = {
     expense: presetData.editId ? 'Editar gasto' : 'Gasto',
@@ -3089,9 +3497,13 @@ function openTxModal(presetType = 'expense', presetData = {}) {
     pasteWrap.hidden = !walletsEnabled;
     pasteWrap.open = walletsEnabled && !!presetData.p2p;
   }
+  const instSel = document.getElementById('txInstallments');
+  if (instSel) instSel.value = '1';
+  populateTxGroups(presetData.groupId || '');
   txChannel = null;
   setNumpadValue(presetData.amount ? String(presetData.amount) : '');
   refreshTxFormFields(presetData);
+  updateInstallmentsVisibility();
   if (window.matchMedia('(max-width: 768px), (pointer: coarse)').matches && !presetData.p2p) {
     setTimeout(() => {
       const inp = document.getElementById('numpadInput');
@@ -3216,6 +3628,7 @@ function refreshTxFormFields(presetData = {}) {
   }
 
   renderChannelChips(presetData.channel);
+  updateInstallmentsVisibility();
   updateAccountHint();
 }
 
@@ -3305,6 +3718,8 @@ function openCardModal(cardId = null, presetKind = 'credit') {
   document.getElementById('cardStrategy').value = card?.strategy || 'active';
   document.getElementById('cardBank').value = card?.bank || '';
   document.getElementById('cardWallet').value = card?.wallet || '';
+  const incAvailEl = document.getElementById('cardIncludeAvailable');
+  if (incAvailEl) incAvailEl.checked = card ? card.includeInAvailable !== false : true;
 
   const presetsWrap = document.getElementById('cardQuickPresets');
   if (presetsWrap) {
@@ -3397,6 +3812,102 @@ function render() {
 }
 
 function bindViewEvents() {
+  document.querySelectorAll('[data-space-id]').forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.dataset.spaceId;
+      if (typeof setActiveSpace === 'function') {
+        setActiveSpace(state, id, activeUser());
+      } else {
+        state.activeSpaceId = id;
+        saveState(state, activeUser());
+      }
+      selectedDonutCategory = null;
+      lastDonutData = null;
+      haptic();
+      render();
+    };
+  });
+
+  const addSpaceBtn = document.getElementById('addSpaceBtn');
+  if (addSpaceBtn) {
+    addSpaceBtn.onclick = () => {
+      const name = prompt('Nombre del nuevo espacio (ej. Viaje, Negocio):');
+      const trimmed = String(name || '').trim();
+      if (!trimmed) return;
+      const res = addSpace(state, trimmed, '#2F5D8C', activeUser());
+      const newId = res?.id || (Array.isArray(state.spaces) ? state.spaces[state.spaces.length - 1]?.id : null);
+      if (newId && typeof setActiveSpace === 'function') {
+        setActiveSpace(state, newId, activeUser());
+      }
+      selectedDonutCategory = null;
+      haptic(12);
+      showToast(`Espacio "${trimmed}" creado`);
+      render();
+    };
+  }
+
+  const bentoNewTxBtn = document.getElementById('bentoNewTxBtn');
+  if (bentoNewTxBtn) bentoNewTxBtn.onclick = () => openTxModal('expense');
+
+  document.querySelectorAll('[data-donut-cat]').forEach((el) => {
+    el.onclick = () => {
+      haptic();
+      updateDonutHighlight(el.dataset.donutCat);
+    };
+  });
+
+  const addGroupFromReportsBtn = document.getElementById('addGroupFromReportsBtn');
+  if (addGroupFromReportsBtn) {
+    addGroupFromReportsBtn.onclick = () => {
+      const name = prompt('Nombre del grupo o viaje (ej. Cusco 2026):');
+      const trimmed = String(name || '').trim();
+      if (!trimmed) return;
+      addGroup(state, trimmed, '#2F5D8C', activeUser());
+      haptic(12);
+      showToast(`Grupo "${trimmed}" creado`);
+      render();
+    };
+  }
+
+  document.querySelectorAll('[data-del-group]').forEach((btn) => {
+    btn.onclick = () => {
+      const gid = btn.dataset.delGroup;
+      const g = (state.groups || []).find((x) => x.id === gid);
+      if (!g) return;
+      if (confirm(`¿Eliminar el grupo "${g.name}"? Los movimientos se conservan.`)) {
+        deleteGroup(state, gid, activeUser());
+        haptic();
+        showToast('Grupo eliminado');
+        render();
+      }
+    };
+  });
+
+  const copyAiPromptBtn = document.getElementById('copyAiPromptBtn');
+  if (copyAiPromptBtn) {
+    copyAiPromptBtn.onclick = async () => {
+      const text = document.getElementById('aiImportPromptBox')?.textContent || AI_IMPORT_PROMPT;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        haptic(12);
+        showToast('Prompt copiado');
+      } catch {
+        showToast('No se pudo copiar · selecciona el texto');
+      }
+    };
+  }
+
   const dismissOnboardingBtn = document.getElementById('dismissOnboardingBtn');
   if (dismissOnboardingBtn) {
     dismissOnboardingBtn.onclick = () => {
@@ -4103,13 +4614,26 @@ document.getElementById('themeToggleBtn').onclick = () => {
 
 document.querySelectorAll('.modal-backdrop').forEach((bd) => {
   bd.addEventListener('click', (e) => {
-    if (e.target === bd) bd.hidden = true;
+    if (e.target === bd) {
+      bd.hidden = true;
+      if (bd.id === 'txModal') resetPendingReceipt();
+      if (bd.id === 'txDetailModal') {
+        activeDetailTxId = null;
+        revokeActiveReceiptUrl();
+      }
+    }
   });
 });
 
 document.querySelectorAll('[data-close-modal]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.getElementById(btn.dataset.closeModal).hidden = true;
+    const id = btn.dataset.closeModal;
+    document.getElementById(id).hidden = true;
+    if (id === 'txModal') resetPendingReceipt();
+    if (id === 'txDetailModal') {
+      activeDetailTxId = null;
+      revokeActiveReceiptUrl();
+    }
   });
 });
 
@@ -4140,7 +4664,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const openModals = Array.from(document.querySelectorAll('.modal-backdrop:not([hidden])'));
     if (openModals.length > 0) {
-      openModals[openModals.length - 1].hidden = true;
+      const top = openModals[openModals.length - 1];
+      top.hidden = true;
+      if (top.id === 'txModal') resetPendingReceipt();
+      if (top.id === 'txDetailModal') {
+        activeDetailTxId = null;
+        revokeActiveReceiptUrl();
+      }
       e.preventDefault();
     }
     return;
@@ -4193,7 +4723,52 @@ document.getElementById('txContacts').addEventListener('click', (e) => {
 
 document.getElementById('txPasteParseBtn').addEventListener('click', applyPastedMessage);
 
-document.getElementById('txForm').addEventListener('submit', (e) => {
+document.getElementById('txDesc')?.addEventListener('input', (e) => {
+  if (document.getElementById('txEditId')?.value) return;
+  if (currentTxType !== 'expense' && currentTxType !== 'income') return;
+  const val = String(e.target.value || '').trim();
+  if (val.length < 2) return;
+  const suggested = suggestCategory(state, val);
+  if (!suggested) return;
+  const catSel = document.getElementById('txCategory');
+  if (!catSel) return;
+  const hasOption = Array.from(catSel.options).some((opt) => opt.value === suggested);
+  if (hasOption && catSel.value !== suggested) {
+    catSel.value = suggested;
+    if (lastAutoSuggestedCat !== suggested) {
+      lastAutoSuggestedCat = suggested;
+      showToast(`Categoría sugerida: ${suggested}`);
+    }
+  }
+});
+
+document.getElementById('txAddGroupBtn')?.addEventListener('click', () => {
+  const name = prompt('Nombre del grupo o viaje (ej. Cusco 2026):');
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return;
+  const res = addGroup(state, trimmed, '#2F5D8C', activeUser());
+  const newId = res?.id || (Array.isArray(state.groups) ? state.groups[state.groups.length - 1]?.id : '');
+  populateTxGroups(newId);
+  haptic(12);
+  showToast(`Grupo "${trimmed}" creado`);
+});
+
+document.getElementById('txReceiptBtn')?.addEventListener('click', () => {
+  document.getElementById('txReceiptInput')?.click();
+});
+
+document.getElementById('txReceiptInput')?.addEventListener('change', (e) => {
+  const file = e.target.files?.[0] || null;
+  pendingReceiptFile = file;
+  const nameEl = document.getElementById('txReceiptName');
+  if (nameEl) {
+    nameEl.textContent = file
+      ? (file.name.length > 22 ? `${file.name.slice(0, 19)}…` : file.name)
+      : '';
+  }
+});
+
+document.getElementById('txForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const amount = Number(document.getElementById('txAmount').value);
   if (!amount || amount <= 0) {
@@ -4225,6 +4800,7 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
   const isP2P =
     (txChannel === 'yape' || txChannel === 'plin') &&
     (currentTxType === 'expense' || currentTxType === 'income');
+  const selectedGroupId = document.getElementById('txGroup')?.value || null;
   const tx = {
     type: currentTxType,
     amount,
@@ -4240,20 +4816,56 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
         ? 'Pago de tarjeta'
         : document.getElementById('txCategory').value,
     channel: currentTxType === 'payment' ? null : txChannel,
-    counterparty: isP2P ? document.getElementById('txCounterparty').value.trim() : ''
+    counterparty: isP2P ? document.getElementById('txCounterparty').value.trim() : '',
+    groupId: selectedGroupId || undefined
   };
   haptic(12);
   const editId = document.getElementById('txEditId')?.value || '';
+  const fileToSave = pendingReceiptFile;
+  let savedTxId = null;
+  let toastMsg = 'Guardado';
+
   if (editId) {
     updateTransaction(state, editId, tx, activeUser());
     document.getElementById('txEditId').value = '';
-    showToast('Actualizado');
+    savedTxId = editId;
+    toastMsg = 'Actualizado';
   } else {
-    applyTransaction(state, tx, activeUser());
-    showToast('Guardado');
+    const installments =
+      currentTxType === 'expense'
+        ? Number(document.getElementById('txInstallments')?.value) || 1
+        : 1;
+    if (installments > 1 && typeof createInstallmentTransactions === 'function') {
+      const createdList = createInstallmentTransactions(state, tx, installments, activeUser());
+      savedTxId = Array.isArray(createdList) && createdList[0]?.id ? createdList[0].id : state.transactions[0]?.id || null;
+      toastMsg = `Guardado en ${installments} cuotas`;
+    } else {
+      const created = applyTransaction(state, tx, activeUser());
+      savedTxId = created?.id || state.transactions[0]?.id || null;
+      toastMsg = 'Guardado';
+    }
   }
+
+  resetPendingReceipt();
   document.getElementById('txModal').hidden = true;
   render();
+
+  if (fileToSave && savedTxId) {
+    try {
+      await saveReceipt(savedTxId, fileToSave);
+      const savedTx = state.transactions.find((t) => t.id === savedTxId);
+      if (savedTx) {
+        savedTx.hasReceipt = true;
+        saveState(state, activeUser());
+        render();
+      }
+      showToast(`${toastMsg} · comprobante listo`);
+    } catch (err) {
+      showToast(err?.message || 'No se pudo guardar comprobante');
+    }
+  } else {
+    showToast(toastMsg);
+  }
 });
 
 function openTxDetail(txId) {
@@ -4278,19 +4890,34 @@ function openTxDetail(txId) {
   const colorClass =
     tx.type === 'income' ? 'text-accent' : tx.type === 'expense' ? 'text-danger' : 'text-primary';
 
+  revokeActiveReceiptUrl();
+  activeDetailTxId = tx.id;
+
+  const groupObj = tx.groupId ? (state.groups || []).find((g) => g.id === tx.groupId) : null;
+  const detailBadges = [];
+  if (tx.installmentTotal > 1) {
+    detailBadges.push(`<span class="badge badge-primary">Cuota ${tx.installmentIndex || 1}/${tx.installmentTotal}</span>`);
+  }
+  if (groupObj) {
+    detailBadges.push(`<span class="badge badge-accent">${esc(groupObj.name)}</span>`);
+  }
+
   titleEl.textContent = tx.desc || typeLabel;
   contentEl.innerHTML = `
     <div style="text-align:center;padding:8px 0 4px">
       <div class="balance-hero tabular ${colorClass}" style="font-size:2rem;font-weight:800;letter-spacing:-0.04em">${maskAmount(`${sign}${fmt(tx.amount)}`, state.hideBalance, state)}</div>
       <div class="kpi-sub">${esc(tx.date)} · ${esc(typeLabel)}</div>
+      ${detailBadges.length ? `<div style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin-top:8px">${detailBadges.join('')}</div>` : ''}
     </div>
     <div class="wallet-card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;font-size:0.84rem">
       <div class="list-head"><span class="kpi-sub">Cuenta</span><strong>${esc(acc ? accountDisplayName(acc) : '—')}</strong></div>
       ${target ? `<div class="list-head"><span class="kpi-sub">Destino</span><strong>${esc(accountDisplayName(target))}</strong></div>` : ''}
       <div class="list-head"><span class="kpi-sub">Categoría</span><strong>${esc(tx.category || '—')}</strong></div>
+      ${groupObj ? `<div class="list-head"><span class="kpi-sub">Grupo</span><strong>${esc(groupObj.name)}</strong></div>` : ''}
       ${tx.channel ? `<div class="list-head"><span class="kpi-sub">Canal</span><strong>${esc(CHANNELS[tx.channel]?.label || tx.channel)}</strong></div>` : ''}
       ${tx.counterparty ? `<div class="list-head"><span class="kpi-sub">Contacto</span><strong>${esc(tx.counterparty)}</strong></div>` : ''}
     </div>
+    ${tx.hasReceipt ? `<div id="txDetailReceiptBox" style="text-align:center"><span class="kpi-sub">Cargando comprobante...</span></div>` : ''}
     <div class="form-row">
       <button type="button" class="btn btn-ink btn-full" id="txDetailEdit">Editar</button>
       <button type="button" class="btn btn-ghost btn-full" id="txDetailDup">Duplicar</button>
@@ -4299,8 +4926,35 @@ function openTxDetail(txId) {
   `;
   modal.hidden = false;
 
+  if (tx.hasReceipt) {
+    getReceipt(tx.id)
+      .then((rec) => {
+        if (modal.hidden || activeDetailTxId !== tx.id) return;
+        const box = document.getElementById('txDetailReceiptBox');
+        if (!box) return;
+        if (!rec || !rec.blob) {
+          box.innerHTML = `<span class="kpi-sub">Comprobante no disponible en este dispositivo</span>`;
+          return;
+        }
+        const url = URL.createObjectURL(rec.blob);
+        activeReceiptObjectUrl = url;
+        if (String(rec.mime || '').startsWith('image/')) {
+          box.innerHTML = `<img src="${url}" alt="${esc(rec.name || 'Comprobante')}" class="receipt-preview-img" />`;
+        } else {
+          box.innerHTML = `<a href="${url}" download="${esc(rec.name || 'comprobante.pdf')}" target="_blank" rel="noopener" class="receipt-pdf-pill">${SVG.clip} <span>${esc(rec.name || 'Ver comprobante PDF')}</span></a>`;
+        }
+      })
+      .catch(() => {
+        if (modal.hidden || activeDetailTxId !== tx.id) return;
+        const box = document.getElementById('txDetailReceiptBox');
+        if (box) box.innerHTML = `<span class="kpi-sub">No se pudo cargar el comprobante</span>`;
+      });
+  }
+
   document.getElementById('txDetailEdit').onclick = () => {
     modal.hidden = true;
+    activeDetailTxId = null;
+    revokeActiveReceiptUrl();
     openTxModal(tx.type, {
       editId: tx.id,
       amount: tx.amount,
@@ -4310,11 +4964,14 @@ function openTxDetail(txId) {
       accountId: tx.accountId,
       targetAccountId: tx.targetAccountId,
       channel: tx.channel,
-      counterparty: tx.counterparty
+      counterparty: tx.counterparty,
+      groupId: tx.groupId || ''
     });
   };
   document.getElementById('txDetailDup').onclick = () => {
     modal.hidden = true;
+    activeDetailTxId = null;
+    revokeActiveReceiptUrl();
     openTxModal(tx.type, {
       amount: tx.amount,
       date: todayISO(),
@@ -4323,11 +4980,14 @@ function openTxDetail(txId) {
       accountId: tx.accountId,
       targetAccountId: tx.targetAccountId,
       channel: tx.channel,
-      counterparty: tx.counterparty
+      counterparty: tx.counterparty,
+      groupId: tx.groupId || ''
     });
   };
   document.getElementById('txDetailDelete').onclick = () => {
     modal.hidden = true;
+    activeDetailTxId = null;
+    revokeActiveReceiptUrl();
     handleDeleteTx(tx.id);
   };
 }
@@ -4561,6 +5221,9 @@ document.getElementById('cardForm').addEventListener('submit', (e) => {
     strategy: isCredit ? document.getElementById('cardStrategy').value : 'active',
     bank: isCredit ? undefined : document.getElementById('cardBank').value || undefined,
     wallet: isCredit ? undefined : document.getElementById('cardWallet').value || undefined,
+    includeInAvailable: isCredit
+      ? undefined
+      : (document.getElementById('cardIncludeAvailable') ? !!document.getElementById('cardIncludeAvailable').checked : true),
     frozen: state.accounts.find((a) => a.id === id)?.frozen || false
   };
 

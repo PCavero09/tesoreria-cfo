@@ -1,4 +1,63 @@
-import { isOperating } from './peru.js?v=21';
+import { isOperating } from './peru.js?v=22';
+
+const DEFAULT_SPACE = { id: 'personal', name: 'Personal', color: '#2F5D8C' };
+const DONUT_PALETTE = [
+  '#123A63',
+  '#2F5D8C',
+  '#0E7490',
+  '#16A34A',
+  '#D97706',
+  '#4A7EB0',
+  '#64748B',
+  '#7C3AED',
+  '#DC2626',
+  '#0B1F3B'
+];
+
+function isAvailableOperating(acc) {
+  return isOperating(acc) && acc.includeInAvailable !== false;
+}
+
+function normalizeDescKey(desc) {
+  return String(desc || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s*\(cuota\s+\d+\/\d+\)\s*$/i, '')
+    .replace(/\s+/g, ' ');
+}
+
+function shouldRememberDesc(norm) {
+  return Boolean(norm) && norm !== 'movimiento' && norm !== 'saldo inicial';
+}
+
+function ensureTamboFields(state) {
+  if (!state || typeof state !== 'object') return state;
+  if (!Array.isArray(state.spaces) || state.spaces.length === 0) {
+    state.spaces = [{ ...DEFAULT_SPACE }];
+  } else if (!state.spaces.some((s) => s && s.id === 'personal')) {
+    state.spaces.unshift({ ...DEFAULT_SPACE });
+  }
+  if (
+    !state.activeSpaceId ||
+    (state.activeSpaceId !== 'all' && !state.spaces.some((s) => s && s.id === state.activeSpaceId))
+  ) {
+    state.activeSpaceId = 'personal';
+  }
+  if (!state.merchantMemory || typeof state.merchantMemory !== 'object' || Array.isArray(state.merchantMemory)) {
+    state.merchantMemory = {};
+  }
+  if (!Array.isArray(state.groups)) {
+    state.groups = [];
+  }
+  if (Array.isArray(state.accounts)) {
+    state.accounts.forEach((acc) => {
+      if (acc && acc.kind === 'debit' && acc.includeInAvailable === undefined) {
+        acc.includeInAvailable = true;
+      }
+    });
+  }
+  return state;
+}
 
 const LEGACY_STORAGE_KEY = 'cfo_tesoreria_pro_v1';
 
@@ -94,6 +153,10 @@ export function createInitialState() {
     subscriptions: [],
     paydays: DEFAULT_PCAVERO_PAYDAYS.map((p) => ({ ...p })),
     radarAlerts: createDefaultRadarAlerts(),
+    spaces: [{ ...DEFAULT_SPACE }],
+    activeSpaceId: 'personal',
+    merchantMemory: {},
+    groups: [],
     accounts: [
       {
         id: 'debit-main',
@@ -107,7 +170,8 @@ export function createInitialState() {
         dueDay: null,
         dueDate: null,
         usdDebt: 0,
-        strategy: 'active'
+        strategy: 'active',
+        includeInAvailable: true
       },
       {
         id: 'bank-interbank',
@@ -121,7 +185,8 @@ export function createInitialState() {
         dueDay: null,
         dueDate: null,
         usdDebt: 0,
-        strategy: 'active'
+        strategy: 'active',
+        includeInAvailable: true
       },
       {
         id: 'bank-bcp',
@@ -135,7 +200,8 @@ export function createInitialState() {
         dueDay: null,
         dueDate: null,
         usdDebt: 0,
-        strategy: 'active'
+        strategy: 'active',
+        includeInAvailable: true
       },
       {
         id: 'debit-emergency',
@@ -146,7 +212,8 @@ export function createInitialState() {
         dueDay: null,
         dueDate: null,
         usdDebt: 0,
-        strategy: 'active'
+        strategy: 'active',
+        includeInAvailable: true
       },
       {
         id: 'debit-tips',
@@ -157,7 +224,8 @@ export function createInitialState() {
         dueDay: null,
         dueDate: null,
         usdDebt: 0,
-        strategy: 'active'
+        strategy: 'active',
+        includeInAvailable: true
       },
       {
         id: 'cc-ripley',
@@ -250,6 +318,10 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
     subscriptions: [],
     paydays: [],
     radarAlerts: createDefaultRadarAlerts(),
+    spaces: [{ ...DEFAULT_SPACE }],
+    activeSpaceId: 'personal',
+    merchantMemory: {},
+    groups: [],
     accounts: [
       {
         id: 'debit-main',
@@ -261,7 +333,8 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
         dueDate: null,
         usdDebt: 0,
         strategy: 'active',
-        frozen: false
+        frozen: false,
+        includeInAvailable: true
       },
       {
         id: 'debit-emergency',
@@ -273,7 +346,8 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
         dueDate: null,
         usdDebt: 0,
         strategy: 'active',
-        frozen: false
+        frozen: false,
+        includeInAvailable: true
       }
     ],
     transactions: bal > 0
@@ -378,6 +452,7 @@ export function loadState(username = 'pcavero', userMeta = null) {
       }
     }
     migratePeruAccounts(parsed, username);
+    ensureTamboFields(parsed);
     return parsed;
   } catch {
     return username === 'pcavero'
@@ -406,7 +481,7 @@ export function migratePeruAccounts(state, username) {
     main.wallet = 'plin';
     main.subtype = 'Cuenta Sueldo';
   }
-  const base = { kind: 'debit', balance: 0, limit: 0, dueDay: null, dueDate: null, usdDebt: 0, strategy: 'active' };
+  const base = { kind: 'debit', balance: 0, limit: 0, dueDay: null, dueDate: null, usdDebt: 0, strategy: 'active', includeInAvailable: true };
   const extra = [];
   if (!state.accounts.some((a) => a.id === 'bank-interbank')) {
     extra.push({ ...base, id: 'bank-interbank', name: 'Interbank · Débito', bank: 'interbank', wallet: 'plin', subtype: 'Débito' });
@@ -548,11 +623,19 @@ export function removeCustomCategory(state, type, name, username = 'pcavero') {
   return { ok: true, categories: [...list] };
 }
 
+export function getSpaceTransactions(state) {
+  const list = Array.isArray(state?.transactions) ? state.transactions : [];
+  const activeId = state?.activeSpaceId || 'personal';
+  if (activeId === 'all') return list;
+  return list.filter((tx) => (tx.spaceId || 'personal') === activeId);
+}
+
 export function getMonthlySnapshot(state, yearMonth) {
   const [yStr, mStr] = yearMonth.split('-');
   const y = Number(yStr);
   const m = Number(mStr); // 1-12
-  const monthTx = state.transactions.filter((t) => String(t.date).startsWith(yearMonth));
+  const scopedTx = getSpaceTransactions(state);
+  const monthTx = scopedTx.filter((t) => String(t.date).startsWith(yearMonth));
 
   const income = monthTx
     .filter((t) => t.type === 'income')
@@ -574,7 +657,7 @@ export function getMonthlySnapshot(state, yearMonth) {
   // Previous month comparison
   const prevDate = new Date(y, m - 2, 1);
   const prevYM = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
-  const prevExpenses = state.transactions
+  const prevExpenses = scopedTx
     .filter((t) => String(t.date).startsWith(prevYM) && t.type === 'expense')
     .reduce((s, t) => s + t.amount, 0);
 
@@ -665,7 +748,7 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
   const rate = state.usdRate || USD_RATE_EST;
 
   const cashAvailable = +state.accounts
-    .filter(isOperating)
+    .filter(isAvailableOperating)
     .reduce((s, a) => s + (Number(a.balance) || 0), 0)
     .toFixed(2);
 
@@ -1135,11 +1218,19 @@ export function getMetrics(state) {
   const credits = state.accounts.filter((a) => a.kind === 'credit');
 
   const mainLiquid = state.accounts
-    .filter(isOperating)
+    .filter(isAvailableOperating)
     .reduce((s, a) => s + (Number(a.balance) || 0), 0);
   const emergencyFund = state.accounts.find((a) => a.id === 'debit-emergency')?.balance || 0;
   const tipsFund = state.accounts.find((a) => a.id === 'debit-tips')?.balance || 0;
   const totalDebit = debits.reduce((s, a) => s + a.balance, 0);
+  const activeSpaceId = state.activeSpaceId || 'personal';
+  const spaceTransactions = getSpaceTransactions(state);
+  const spaceIncome = spaceTransactions
+    .filter((t) => t.type === 'income')
+    .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const spaceExpenses = spaceTransactions
+    .filter((t) => t.type === 'expense')
+    .reduce((s, t) => s + (Number(t.amount) || 0), 0);
 
   const totalDebtPEN = credits.reduce(
     (s, c) => s + c.balance + (c.usdDebt || 0) * rate,
@@ -1214,7 +1305,12 @@ export function getMetrics(state) {
     liquidationRemaining,
     liquidateDebtPEN,
     estMonthlyInterestSaved,
-    netWorth: totalDebit - totalDebtPEN
+    netWorth: totalDebit - totalDebtPEN,
+    activeSpaceId,
+    spaceIncome: +spaceIncome.toFixed(2),
+    spaceExpenses: +spaceExpenses.toFixed(2),
+    spaceNet: +(spaceIncome - spaceExpenses).toFixed(2),
+    spaceTxCount: spaceTransactions.length
   };
 }
 
@@ -1249,13 +1345,23 @@ export function getCfoBriefing(state) {
 }
 
 export function applyTransaction(state, tx, username = 'pcavero') {
+  ensureTamboFields(state);
   const amount = Number(tx.amount);
   const rate = state.usdRate || USD_RATE_EST;
+  const defaultSpaceId = state.activeSpaceId && state.activeSpaceId !== 'all' ? state.activeSpaceId : 'personal';
   const newTx = {
     ...tx,
     id: tx.id || `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    amount
+    amount,
+    spaceId: tx.spaceId || defaultSpaceId
   };
+
+  if ((newTx.type === 'expense' || newTx.type === 'income') && newTx.category && newTx.desc) {
+    const norm = normalizeDescKey(newTx.desc);
+    if (shouldRememberDesc(norm)) {
+      state.merchantMemory[norm] = newTx.category;
+    }
+  }
 
   const acc = state.accounts.find((a) => a.id === newTx.accountId);
   if (acc) {
@@ -1917,4 +2023,283 @@ export function getIncomeSplitPlan(state, payday, referenceDate = new Date()) {
     billItems,
     pct: normalizeSplitPercentages({ bills, essentials: 0, emergency, free }, total)
   };
+}
+
+// ---------- TAMBO MODEL: SPACES, GROUPS, MEMORY, INSTALLMENTS, ANALYTICS ----------
+
+export function addSpace(state, name, color = '#2F5D8C', username = 'pcavero') {
+  ensureTamboFields(state);
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return null;
+  const norm = trimmed.toLowerCase();
+  const existing = state.spaces.find((s) => String(s.name || '').trim().toLowerCase() === norm);
+  if (existing) return existing;
+  const space = {
+    id: `space-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    name: trimmed.slice(0, 32),
+    color: String(color || '#2F5D8C').trim() || '#2F5D8C'
+  };
+  state.spaces.push(space);
+  saveState(state, username);
+  return space;
+}
+
+export function deleteSpace(state, spaceId, username = 'pcavero') {
+  ensureTamboFields(state);
+  if (!spaceId || spaceId === 'personal' || spaceId === 'all') return false;
+  const idx = state.spaces.findIndex((s) => s.id === spaceId);
+  if (idx === -1) return false;
+  state.spaces.splice(idx, 1);
+  if (Array.isArray(state.transactions)) {
+    state.transactions.forEach((tx) => {
+      if (tx.spaceId === spaceId) tx.spaceId = 'personal';
+    });
+  }
+  if (state.activeSpaceId === spaceId) {
+    state.activeSpaceId = 'personal';
+  }
+  saveState(state, username);
+  return true;
+}
+
+export function setActiveSpace(state, spaceId, username = 'pcavero') {
+  ensureTamboFields(state);
+  if (spaceId === 'all' || state.spaces.some((s) => s.id === spaceId)) {
+    state.activeSpaceId = spaceId;
+  } else {
+    state.activeSpaceId = 'personal';
+  }
+  saveState(state, username);
+  return state.activeSpaceId;
+}
+
+export function addGroup(state, name, color = '#2F5D8C', username = 'pcavero') {
+  ensureTamboFields(state);
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return null;
+  const norm = trimmed.toLowerCase();
+  const existing = state.groups.find((g) => String(g.name || '').trim().toLowerCase() === norm);
+  if (existing) return existing;
+  const group = {
+    id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    name: trimmed.slice(0, 36),
+    color: String(color || '#2F5D8C').trim() || '#2F5D8C'
+  };
+  state.groups.push(group);
+  saveState(state, username);
+  return group;
+}
+
+export function deleteGroup(state, groupId, username = 'pcavero') {
+  ensureTamboFields(state);
+  const idx = state.groups.findIndex((g) => g.id === groupId);
+  if (idx === -1) return false;
+  state.groups.splice(idx, 1);
+  if (Array.isArray(state.transactions)) {
+    state.transactions.forEach((tx) => {
+      if (tx.groupId === groupId) delete tx.groupId;
+    });
+  }
+  saveState(state, username);
+  return true;
+}
+
+export function suggestCategory(state, desc) {
+  const norm = normalizeDescKey(desc);
+  if (!shouldRememberDesc(norm)) return null;
+  const memory = state?.merchantMemory;
+  if (!memory || typeof memory !== 'object') return null;
+  return memory[norm] || null;
+}
+
+export function createInstallmentTransactions(state, baseTx, installments, username = 'pcavero') {
+  ensureTamboFields(state);
+  const n = Math.min(36, Math.max(2, Math.round(Number(installments) || 2)));
+  const totalCents = Math.round((Number(baseTx?.amount) || 0) * 100);
+  if (totalCents <= 0) return [];
+
+  const baseCents = Math.floor(totalCents / n);
+  const rawDate = String(baseTx?.date || formatISODate(new Date()));
+  const dateMatch = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const startYear = dateMatch ? Number(dateMatch[1]) : new Date().getFullYear();
+  const startMonthIdx = dateMatch ? Number(dateMatch[2]) - 1 : new Date().getMonth();
+  const startDay = dateMatch ? Number(dateMatch[3]) : new Date().getDate();
+
+  const installmentGroupId = `inst-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const rawDesc = String(baseTx?.desc || 'Compra en cuotas')
+    .trim()
+    .replace(/\s*\(cuota\s+\d+\/\d+\)\s*$/i, '') || 'Compra en cuotas';
+  const spaceId =
+    baseTx?.spaceId ||
+    (state.activeSpaceId && state.activeSpaceId !== 'all' ? state.activeSpaceId : 'personal');
+
+  const created = [];
+  for (let i = 0; i < n; i++) {
+    const cents = i === n - 1 ? totalCents - baseCents * (n - 1) : baseCents;
+    const dateISO = formatISODate(clampedDate(startYear, startMonthIdx + i, startDay));
+    const txPayload = {
+      ...baseTx,
+      amount: +(cents / 100).toFixed(2),
+      date: dateISO,
+      desc: `${rawDesc} (Cuota ${i + 1}/${n})`,
+      spaceId,
+      installmentGroupId,
+      installmentIndex: i + 1,
+      installmentTotal: n
+    };
+    delete txPayload.id;
+    created.push(applyTransaction(state, txPayload, username));
+  }
+  return created;
+}
+
+export function getSmartComparison(state, monthKey) {
+  const now = new Date();
+  const fallbackKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const activeKey = typeof monthKey === 'string' && /^\d{4}-\d{2}$/.test(monthKey) ? monthKey : fallbackKey;
+  const [yStr, mStr] = activeKey.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr); // 1-12
+
+  const isCurrentMonth = now.getFullYear() === y && now.getMonth() + 1 === m;
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const cutoffDay = isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth;
+
+  const prevDate = new Date(y, m - 2, 1);
+  const prevY = prevDate.getFullYear();
+  const prevM = prevDate.getMonth() + 1;
+  const prevKey = `${prevY}-${String(prevM).padStart(2, '0')}`;
+  const prevDaysInMonth = new Date(prevY, prevM, 0).getDate();
+  const prevCutoffDay = Math.min(cutoffDay, prevDaysInMonth);
+
+  const scoped = getSpaceTransactions(state);
+  let currentExpenses = 0;
+  let prevExpenses = 0;
+  let currentIncome = 0;
+  let prevIncome = 0;
+
+  for (const tx of scoped) {
+    const dateStr = String(tx.date || '');
+    const amt = Number(tx.amount) || 0;
+    if (dateStr.startsWith(activeKey)) {
+      const day = Number(dateStr.slice(8, 10));
+      if (!Number.isFinite(day) || day <= cutoffDay) {
+        if (tx.type === 'expense') currentExpenses += amt;
+        else if (tx.type === 'income') currentIncome += amt;
+      }
+    } else if (dateStr.startsWith(prevKey)) {
+      const day = Number(dateStr.slice(8, 10));
+      if (!Number.isFinite(day) || day <= prevCutoffDay) {
+        if (tx.type === 'expense') prevExpenses += amt;
+        else if (tx.type === 'income') prevIncome += amt;
+      }
+    }
+  }
+
+  currentExpenses = +currentExpenses.toFixed(2);
+  prevExpenses = +prevExpenses.toFixed(2);
+  currentIncome = +currentIncome.toFixed(2);
+  prevIncome = +prevIncome.toFixed(2);
+
+  const diffExpenses = +(currentExpenses - prevExpenses).toFixed(2);
+  const diffSavings = +((currentIncome - currentExpenses) - (prevIncome - prevExpenses)).toFixed(2);
+  const pctChangeExpenses =
+    prevExpenses > 0 ? Math.round(((currentExpenses - prevExpenses) / prevExpenses) * 100) : null;
+
+  let headline = 'Sin movimientos aún para comparar';
+  if (prevExpenses <= 0 && prevIncome <= 0) {
+    headline =
+      currentExpenses > 0
+        ? `Llevas ${formatMoney(currentExpenses, state)} en gastos este mes`
+        : 'Sin movimientos aún para comparar';
+  } else if (prevExpenses > 0 && currentExpenses < prevExpenses) {
+    const pctSaved = Math.abs(pctChangeExpenses);
+    if (pctSaved >= 1) {
+      headline = `Gastaste ${pctSaved}% menos que el mes pasado`;
+    } else if (diffSavings > 0) {
+      headline = `Ahorraste ${formatMoney(diffSavings, state)} más que el mes pasado`;
+    } else {
+      headline = 'Gastos en línea con el mes pasado';
+    }
+  } else if (diffSavings > 0) {
+    headline = `Ahorraste ${formatMoney(diffSavings, state)} más que el mes pasado`;
+  } else if (prevExpenses > 0 && currentExpenses > prevExpenses) {
+    headline = `Gastaste ${Math.abs(pctChangeExpenses)}% más que el mes pasado`;
+  } else {
+    headline = 'Gastos iguales al mes pasado';
+  }
+
+  return {
+    currentExpenses,
+    prevExpenses,
+    currentIncome,
+    prevIncome,
+    diffExpenses,
+    diffSavings,
+    pctChangeExpenses,
+    headline
+  };
+}
+
+export function getGroupSummary(state) {
+  const groups = Array.isArray(state?.groups) ? state.groups : [];
+  const txs = Array.isArray(state?.transactions) ? state.transactions : [];
+  const stats = new Map();
+
+  for (const g of groups) {
+    if (!g || !g.id) continue;
+    stats.set(g.id, {
+      id: g.id,
+      name: g.name || 'Grupo',
+      color: g.color || '#2F5D8C',
+      total: 0,
+      count: 0
+    });
+  }
+
+  for (const tx of txs) {
+    if (!tx || tx.type !== 'expense' || !tx.groupId) continue;
+    const entry = stats.get(tx.groupId);
+    if (!entry) continue;
+    entry.total += Number(tx.amount) || 0;
+    entry.count += 1;
+  }
+
+  return [...stats.values()]
+    .map((entry) => ({
+      ...entry,
+      total: +entry.total.toFixed(2)
+    }))
+    .sort((a, b) => b.total - a.total || b.count - a.count || a.name.localeCompare(b.name, 'es'));
+}
+
+export function getCategoryDonutData(state, monthKey) {
+  const scoped = getSpaceTransactions(state);
+  const byCategory = new Map();
+  let total = 0;
+
+  for (const tx of scoped) {
+    if (!tx || tx.type !== 'expense') continue;
+    if (monthKey && !String(tx.date || '').startsWith(monthKey)) continue;
+    const cat = String(tx.category || 'Otros').trim() || 'Otros';
+    const amt = Number(tx.amount) || 0;
+    if (amt <= 0) continue;
+    byCategory.set(cat, (byCategory.get(cat) || 0) + amt);
+    total += amt;
+  }
+
+  total = +total.toFixed(2);
+  const sorted = [...byCategory.entries()].sort((a, b) => b[1] - a[1]);
+  const segments = sorted.map(([category, rawAmt], idx) => {
+    const amount = +rawAmt.toFixed(2);
+    const pct = total > 0 ? Math.round((amount / total) * 1000) / 10 : 0;
+    return {
+      category,
+      amount,
+      pct,
+      color: DONUT_PALETTE[idx % DONUT_PALETTE.length]
+    };
+  });
+
+  return { total, segments };
 }
