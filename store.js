@@ -1,4 +1,4 @@
-import { isOperating } from './peru.js?v=16';
+import { isOperating } from './peru.js?v=17';
 
 const LEGACY_STORAGE_KEY = 'cfo_tesoreria_pro_v1';
 
@@ -7,6 +7,11 @@ function vaultKey(username = 'pcavero') {
 }
 
 export const USD_RATE_EST = 3.85;
+
+export const DEFAULT_PCAVERO_PAYDAYS = [
+  { id: 'pay-7', label: 'Sueldo (2da quincena)', day: 7, amount: 1170 },
+  { id: 'pay-22', label: 'Sueldo (1ra quincena)', day: 22, amount: 630 }
+];
 
 export const CATEGORIES = {
   expense: [
@@ -47,6 +52,7 @@ export function createInitialState() {
       'Gasto Hormiga': 100
     },
     subscriptions: [],
+    paydays: DEFAULT_PCAVERO_PAYDAYS.map((p) => ({ ...p })),
     accounts: [
       {
         id: 'debit-main',
@@ -192,6 +198,7 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
     fixedCommitmentsRemaining: 0,
     categoryBudgets: {},
     subscriptions: [],
+    paydays: [],
     accounts: [
       {
         id: 'debit-main',
@@ -273,6 +280,9 @@ export function loadState(username = 'pcavero', userMeta = null) {
     if (parsed.hideBalance === undefined) parsed.hideBalance = false;
     if (!parsed.categoryBudgets) parsed.categoryBudgets = {};
     if (!Array.isArray(parsed.subscriptions)) parsed.subscriptions = [];
+    if (!Array.isArray(parsed.paydays)) {
+      parsed.paydays = username === 'pcavero' ? DEFAULT_PCAVERO_PAYDAYS.map((p) => ({ ...p })) : [];
+    }
     migratePeruAccounts(parsed, username);
     return parsed;
   } catch {
@@ -362,7 +372,14 @@ export function getMonthlySnapshot(state, yearMonth) {
   const vsPrevPct =
     prevExpenses > 0 ? Math.round(((expenses - prevExpenses) / prevExpenses) * 100) : null;
 
+  const rawMonthLabel = new Date(y, m - 1, 1).toLocaleDateString('es-PE', {
+    month: 'long',
+    year: 'numeric'
+  });
+  const monthLabel = rawMonthLabel.charAt(0).toUpperCase() + rawMonthLabel.slice(1);
+
   return {
+    monthLabel,
     income,
     expenses,
     balance,
@@ -374,14 +391,307 @@ export function getMonthlySnapshot(state, yearMonth) {
   };
 }
 
-function daysUntilDueDay(dueDay, fromDate) {
-  if (!dueDay) return 999;
+function clampedDate(year, monthIndex, dayOfMonth) {
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  return new Date(year, monthIndex, Math.min(lastDay, Math.max(1, Math.round(dayOfMonth))));
+}
+
+function nextOccurrenceOfDay(dayOfMonth, fromDate, strictlyFuture = false) {
+  const dNum = Number(dayOfMonth);
+  if (!Number.isFinite(dNum) || dNum < 1) return null;
   const today = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
-  let candidate = new Date(today.getFullYear(), today.getMonth(), dueDay);
-  if (candidate < today) {
-    candidate = new Date(today.getFullYear(), today.getMonth() + 1, dueDay);
+  let candidate = clampedDate(today.getFullYear(), today.getMonth(), dNum);
+  if (strictlyFuture ? candidate <= today : candidate < today) {
+    candidate = clampedDate(today.getFullYear(), today.getMonth() + 1, dNum);
   }
-  return Math.round((candidate - today) / 86400000);
+  const days = Math.round((candidate - today) / 86400000);
+  return { date: candidate, days };
+}
+
+function daysUntilDueDay(dueDay, fromDate) {
+  const occ = nextOccurrenceOfDay(dueDay, fromDate, false);
+  return occ ? occ.days : 999;
+}
+
+export function savePaydays(state, paydays, username = 'pcavero') {
+  const list = Array.isArray(paydays) ? paydays : [];
+  const cleaned = list
+    .map((p, idx) => {
+      const dNum = Number(p.day);
+      if (!Number.isFinite(dNum) || dNum < 1) return null;
+      const day = Math.min(31, Math.max(1, Math.round(dNum)));
+      const amount = Math.max(0, Math.round((Number(p.amount) || 0) * 100) / 100);
+      const label = String(p.label || '').trim() || `Cobro día ${day}`;
+      return {
+        id: p.id ? String(p.id) : `pay-${Date.now()}-${idx}`,
+        label: label.slice(0, 40),
+        day,
+        amount
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.day - b.day);
+
+  state.paydays = cleaned;
+  saveState(state, username);
+  return cleaned;
+}
+
+export function getPaymentRadar(state, referenceDate = new Date()) {
+  const today = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  const y = today.getFullYear();
+  const m = today.getMonth() + 1;
+  const currentMonthKey = `${y}-${String(m).padStart(2, '0')}`;
+  const rate = state.usdRate || USD_RATE_EST;
+
+  const cashAvailable = +state.accounts
+    .filter(isOperating)
+    .reduce((s, a) => s + (Number(a.balance) || 0), 0)
+    .toFixed(2);
+
+  const rawPaydays = Array.isArray(state.paydays) ? state.paydays : [];
+  const upcomingPaydays = rawPaydays
+    .filter((p) => Number.isFinite(Number(p.day)) && Number(p.day) >= 1 && Number(p.day) <= 31)
+    .map((p) => {
+      const occ = nextOccurrenceOfDay(p.day, today, false);
+      return {
+        ...p,
+        day: Math.min(31, Math.max(1, Math.round(Number(p.day)))),
+        amount: Math.max(0, Number(p.amount) || 0),
+        daysUntil: occ ? occ.days : 999
+      };
+    })
+    .sort((a, b) => a.daysUntil - b.daysUntil);
+
+  const nextPayday = upcomingPaydays.length > 0 ? upcomingPaydays[0] : null;
+
+  // 1. Active credit cards with balance > 0.01
+  const cardObligations = state.accounts
+    .filter((a) => a.kind === 'credit' && a.strategy !== 'cancelled')
+    .map((c) => {
+      const totalPEN = +((Number(c.balance) || 0) + (Number(c.usdDebt) || 0) * rate).toFixed(2);
+      if (totalPEN <= 0.01) return null;
+      const occ = c.dueDay ? nextOccurrenceOfDay(c.dueDay, today, false) : null;
+      return {
+        id: c.id,
+        kind: 'credit',
+        name: String(c.name || 'Tarjeta').replace(/^Tarjeta\s+/i, ''),
+        fullName: c.name,
+        amount: totalPEN,
+        usdDebt: Number(c.usdDebt) || 0,
+        dueDay: c.dueDay || null,
+        daysUntilDue: occ ? occ.days : 30,
+        strategy: c.strategy || 'active',
+        frozen: !!c.frozen,
+        accountId: c.id
+      };
+    })
+    .filter(Boolean);
+
+  // 2. Unpaid subscriptions for current month (including overdue ones this month)
+  const subSummary = getSubscriptionsForMonth(state, currentMonthKey);
+  const subObligations = subSummary.items
+    .filter((s) => !s.isPaid)
+    .map((s) => {
+      const dueDateObj = new Date(y, m - 1, s.day);
+      const daysUntilDue = Math.round((dueDateObj - today) / 86400000);
+      return {
+        id: s.id,
+        kind: 'subscription',
+        name: s.name,
+        fullName: s.name,
+        amount: s.amountPEN,
+        origAmount: s.amount,
+        currency: s.currency,
+        dueDay: s.day,
+        daysUntilDue,
+        monthKey: currentMonthKey,
+        accountId: s.accountId,
+        color: s.color,
+        iconKey: s.iconKey
+      };
+    });
+
+  const sorted = [...cardObligations, ...subObligations].sort((a, b) => {
+    if (a.daysUntilDue !== b.daysUntilDue) return a.daysUntilDue - b.daysUntilDue;
+    const prioA = a.kind === 'credit' && a.strategy === 'liquidate' ? 0 : 1;
+    const prioB = b.kind === 'credit' && b.strategy === 'liquidate' ? 0 : 1;
+    if (prioA !== prioB) return prioA - prioB;
+    return b.amount - a.amount;
+  });
+
+  // 3. Simulate cash cascade obligation by obligation
+  let runningCash = cashAvailable;
+  let allocatedFuturePayday = 0;
+
+  const items = sorted.map((item) => {
+    const level =
+      item.daysUntilDue <= 3 ? 'danger' : item.daysUntilDue <= 10 ? 'warn' : 'ok';
+
+    let dueTag = `Día ${item.dueDay || '—'}`;
+    if (item.daysUntilDue < 0) dueTag = `Vencido (${Math.abs(item.daysUntilDue)}d)`;
+    else if (item.daysUntilDue === 0) dueTag = 'Vence hoy';
+    else if (item.daysUntilDue === 1) dueTag = 'Mañana';
+    else if (item.daysUntilDue <= 10) dueTag = `En ${item.daysUntilDue} días`;
+
+    const canPayNow = runningCash >= item.amount - 0.005;
+    const paydaysInWindow = upcomingPaydays.filter(
+      (p) => p.daysUntil > 0 && p.daysUntil <= item.daysUntilDue
+    );
+    const windowPaydayTotal = paydaysInWindow.reduce((s, p) => s + p.amount, 0);
+    const remainingWindowPayday = Math.max(0, windowPaydayTotal - allocatedFuturePayday);
+
+    let actionCode = 'reserve';
+    let advice = '';
+    let adviceMasked = '';
+
+    if (canPayNow) {
+      runningCash = +Math.max(0, runningCash - item.amount).toFixed(2);
+      if (item.daysUntilDue <= 3) {
+        actionCode = 'pay_now';
+        advice =
+          item.daysUntilDue < 0
+            ? `Paga ya · te quedan ${formatPEN(runningCash)} libres`
+            : `Paga hoy · te quedan ${formatPEN(runningCash)} libres`;
+        adviceMasked =
+          item.daysUntilDue < 0 ? 'Paga ya · tienes efectivo' : 'Paga hoy · tienes efectivo';
+      } else if (item.kind === 'credit' && item.strategy === 'liquidate') {
+        actionCode = 'pay_now';
+        advice = 'Puedes cerrarla hoy y evitar intereses';
+        adviceMasked = advice;
+      } else {
+        actionCode = 'reserve';
+        advice = `Reserva ${formatPEN(item.amount)} de tu efectivo`;
+        adviceMasked = 'Reserva este monto de tu efectivo';
+      }
+    } else if (paydaysInWindow.length > 0) {
+      const firstPay = paydaysInWindow[0];
+      const availableWithPayday = runningCash + remainingWindowPayday;
+      if (availableWithPayday >= item.amount - 0.005) {
+        const neededFromPayday = Math.max(0, item.amount - runningCash);
+        allocatedFuturePayday = +(allocatedFuturePayday + neededFromPayday).toFixed(2);
+        runningCash = +Math.max(0, runningCash - Math.min(runningCash, item.amount)).toFixed(2);
+        actionCode = 'wait_payday';
+        advice = `Cubre con tu cobro del día ${firstPay.day}`;
+        adviceMasked = advice;
+      } else {
+        const gap = +(item.amount - availableWithPayday).toFixed(2);
+        allocatedFuturePayday = +(allocatedFuturePayday + remainingWindowPayday).toFixed(2);
+        runningCash = 0;
+        actionCode = 'shortfall';
+        advice = `Con el cobro del día ${firstPay.day} aún faltan ${formatPEN(gap)}`;
+        adviceMasked = `Con el cobro del día ${firstPay.day} aún falta efectivo`;
+      }
+    } else {
+      const gap = +(item.amount - runningCash).toFixed(2);
+      runningCash = 0;
+      actionCode = 'shortfall';
+      advice = `Te faltan ${formatPEN(gap)} · prioriza efectivo`;
+      adviceMasked = 'Efectivo insuficiente · prioriza este pago';
+    }
+
+    return {
+      ...item,
+      level,
+      dueTag,
+      actionCode,
+      advice,
+      adviceMasked
+    };
+  });
+
+  const totalDue = +items.reduce((s, i) => s + i.amount, 0).toFixed(2);
+  const balanceAfterDue = +(cashAvailable - totalDue).toFixed(2);
+  const urgentItems = items.filter((i) => i.daysUntilDue <= 3);
+  const urgentTotal = +urgentItems.reduce((s, i) => s + i.amount, 0).toFixed(2);
+  const shortfallItems = items.filter((i) => i.actionCode === 'shortfall');
+
+  let tone = 'ok';
+  let headline = '';
+  let headlineMasked = '';
+  let subtext = '';
+  let subtextMasked = '';
+
+  if (items.length === 0) {
+    tone = 'ok';
+    headline = 'Todo al día: sin pagos pendientes';
+    headlineMasked = headline;
+    subtext = nextPayday
+      ? `Tienes ${formatPEN(cashAvailable)} disponibles · próximo cobro día ${nextPayday.day}.`
+      : `Tienes ${formatPEN(cashAvailable)} disponibles en tus cuentas.`;
+    subtextMasked = nextPayday
+      ? `Próximo cobro configurado: día ${nextPayday.day}.`
+      : 'Tus cuentas están al día.';
+  } else if (shortfallItems.length > 0) {
+    const first = shortfallItems[0];
+    const gapTotal = Math.max(0, +(totalDue - cashAvailable).toFixed(2));
+    tone = 'danger';
+    headline = `Prioriza ${first.name} (${first.dueTag.toLowerCase()})`;
+    headlineMasked = headline;
+    subtext = nextPayday
+      ? `Te faltan ${formatPEN(gapTotal)} para cubrir todo · próximo cobro día ${nextPayday.day} (${formatPEN(nextPayday.amount)}).`
+      : `Te faltan ${formatPEN(gapTotal)} para cubrir todo · configura tus días de cobro.`;
+    subtextMasked = nextPayday
+      ? `Efectivo ajustado · próximo cobro día ${nextPayday.day}.`
+      : 'Efectivo ajustado · configura tus días de cobro.';
+  } else if (urgentItems.length > 0) {
+    const first = urgentItems[0];
+    const hasImmediate = urgentItems.some((i) => i.daysUntilDue <= 0);
+    tone = hasImmediate ? 'danger' : 'warn';
+    headline =
+      urgentItems.length === 1
+        ? `Hoy enfócate en ${first.name} (${formatPEN(first.amount)})`
+        : `Tienes ${urgentItems.length} pagos urgentes por ${formatPEN(urgentTotal)}`;
+    headlineMasked =
+      urgentItems.length === 1
+        ? `Hoy enfócate en ${first.name}`
+        : `Tienes ${urgentItems.length} pagos urgentes próximos`;
+    subtext =
+      balanceAfterDue >= 0
+        ? `Tu efectivo cubre todo y te sobran ${formatPEN(balanceAfterDue)}.`
+        : `Tu efectivo cubre lo urgente${nextPayday ? ` · el resto va con tu cobro del día ${nextPayday.day}` : ''}.`;
+    subtextMasked =
+      balanceAfterDue >= 0
+        ? 'Tu efectivo cubre todos los pagos pendientes.'
+        : `Lo urgente está cubierto${nextPayday ? ` · resto con tu cobro del día ${nextPayday.day}` : ''}.`;
+  } else if (balanceAfterDue < 0) {
+    const first = items[0];
+    tone = 'warn';
+    headline = nextPayday
+      ? `Reserva efectivo · próximo cobro el día ${nextPayday.day}`
+      : `Planifica: faltan ${formatPEN(Math.abs(balanceAfterDue))} para cubrir todo`;
+    headlineMasked = nextPayday
+      ? `Reserva efectivo · próximo cobro el día ${nextPayday.day}`
+      : 'Planifica tus próximos pagos del mes';
+    subtext = `Siguiente vencimiento: ${first.name} (${first.dueTag.toLowerCase()}) por ${formatPEN(first.amount)}.`;
+    subtextMasked = `Siguiente vencimiento: ${first.name} (${first.dueTag.toLowerCase()}).`;
+  } else {
+    const first = items[0];
+    tone = 'ok';
+    headline = `Cubierto al 100% · siguiente pago: ${first.name}`;
+    headlineMasked = headline;
+    subtext = `Tras pagar todo te quedan ${formatPEN(balanceAfterDue)} libres${nextPayday ? ` · próximo cobro día ${nextPayday.day}` : ''}.`;
+    subtextMasked = `Todos tus pagos están cubiertos${nextPayday ? ` · próximo cobro día ${nextPayday.day}` : ''}.`;
+  }
+
+  return {
+    items,
+    totalDue,
+    cashAvailable,
+    balanceAfterDue,
+    urgentCount: urgentItems.length,
+    nextPayday,
+    hasPaydays: upcomingPaydays.length > 0,
+    tone,
+    headline,
+    headlineMasked,
+    subtext,
+    subtextMasked
+  };
 }
 
 export function getMetrics(state) {
@@ -403,13 +713,23 @@ export function getMetrics(state) {
 
   const now = new Date();
   const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const day = todayMid.getDate();
+  const customPaydays = Array.isArray(state.paydays)
+    ? state.paydays.filter((p) => Number.isFinite(Number(p.day)) && Number(p.day) >= 1 && Number(p.day) <= 31)
+    : [];
   let daysToPayday = 1;
-  if (day < 7) daysToPayday = 7 - day;
-  else if (day < 22) daysToPayday = 22 - day;
-  else {
-    const nextMonth7 = new Date(todayMid.getFullYear(), todayMid.getMonth() + 1, 7);
-    daysToPayday = Math.max(1, Math.round((nextMonth7 - todayMid) / 86400000));
+  if (customPaydays.length > 0) {
+    const nextDays = customPaydays
+      .map((p) => nextOccurrenceOfDay(p.day, todayMid, true)?.days ?? 30)
+      .filter((d) => d > 0);
+    daysToPayday = nextDays.length > 0 ? Math.min(...nextDays) : 15;
+  } else {
+    const day = todayMid.getDate();
+    if (day < 7) daysToPayday = 7 - day;
+    else if (day < 22) daysToPayday = 22 - day;
+    else {
+      const nextMonth7 = new Date(todayMid.getFullYear(), todayMid.getMonth() + 1, 7);
+      daysToPayday = Math.max(1, Math.round((nextMonth7 - todayMid) / 86400000));
+    }
   }
 
   // Dynamic urgent debt: any non-cancelled credit card with debt due within the current pay cycle (<= daysToPayday + 2)

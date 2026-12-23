@@ -10,7 +10,7 @@ import {
   registerUser,
   toggleUserActive,
   updatePassword
-} from './auth.js?v=16';
+} from './auth.js?v=17';
 
 import {
   BANKS,
@@ -23,7 +23,7 @@ import {
   getWalletStats,
   isOperating,
   parseWalletMessage
-} from './peru.js?v=16';
+} from './peru.js?v=17';
 
 import {
   CATEGORIES,
@@ -37,8 +37,10 @@ import {
   getCfoBriefing,
   getMetrics,
   getMonthlySnapshot,
+  getPaymentRadar,
   loadState,
   maskAmount,
+  savePaydays,
   saveState,
   syncWithGist,
   updateTransaction,
@@ -46,7 +48,7 @@ import {
   deleteSubscription,
   toggleSubscriptionPaid,
   getSubscriptionsForMonth
-} from './store.js?v=16';
+} from './store.js?v=17';
 
 let session = null;
 let state = createInitialState();
@@ -60,6 +62,7 @@ let selectedMonth = todayISO().slice(0, 7);
 let subMonth = todayISO().slice(0, 7);
 let subFlipDir = '';
 let subSortBy = 'date';
+let radarShowAll = false;
 
 function loadFilters() {
   try {
@@ -88,7 +91,7 @@ function saveFilters() {
 const VIEW_TITLES = {
   dashboard: 'Mi Wallet',
   transactions: 'Movimientos',
-  cards: 'Tarjetas',
+  cards: 'Cuentas',
   subscriptions: 'Suscripciones',
   cfo: 'Asesor',
   reports: 'Resumen y Ajustes'
@@ -105,9 +108,13 @@ const SVG = {
   dots: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>`,
   income: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
   expense: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>`,
-  card: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>`,
+  card: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>`,
   chip: `<svg width="26" height="20" viewBox="0 0 26 20" fill="none"><rect x="0.75" y="0.75" width="24.5" height="18.5" rx="4.25" fill="rgba(255,255,255,0.22)" stroke="rgba(255,255,255,0.45)" stroke-width="1.2"/><path d="M1 7h24M1 13h24M9 1v18M17 1v18" stroke="rgba(255,255,255,0.35)" stroke-width="1"/></svg>`,
   trash: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>`,
+  filter: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>`,
+  search: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>`,
+  calendar: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>`,
+  check: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
   spinner: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9" opacity="0.22"/><path d="M12 3a9 9 0 0 1 9 9" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.75s" repeatCount="indefinite"/></path></svg>`
 };
 
@@ -952,28 +959,91 @@ function getScopedTransactions() {
   });
 }
 
-function renderMovementFilters() {
-  const banks = state.accounts.filter(isOperating);
-  const channels = ['yape', 'plin', 'card', 'cash', 'transfer', 'deposit'];
-  return `
-    <div class="filter-bar">
-      <button class="chip ${txAccountFilter === 'all' ? 'active' : ''}" data-filter-account="all">Todas las cuentas</button>
-      ${banks
-        .map(
-          (a) =>
-            `<button class="chip ${txAccountFilter === a.id ? 'active' : ''}" data-filter-account="${a.id}">${esc(bankMeta(a) ? bankMeta(a).name : accountDisplayName(a))}</button>`
-        )
-        .join('')}
-    </div>
-    <div class="filter-bar">
-      <button class="chip ${txChannelFilter === 'all' ? 'active' : ''}" data-filter-channel="all">Todos los canales</button>
-      ${channels
-        .map(
-          (c) =>
-            `<button class="chip channel-chip ${txChannelFilter === c ? 'active' : ''}" style="--ch:${CHANNELS[c].color}" data-filter-channel="${c}">${CHANNELS[c].label}</button>`
-        )
-        .join('')}
-    </div>`;
+function getActiveTxFilterCount() {
+  let n = 0;
+  if (txFilterType !== 'all') n += 1;
+  if (txAccountFilter !== 'all') n += 1;
+  if (txChannelFilter !== 'all') n += 1;
+  return n;
+}
+
+function getTxCategoryVisual(tx) {
+  if (tx.type === 'income') {
+    return {
+      svg: SVG.income,
+      bg: 'var(--accent-soft)',
+      fg: 'var(--accent)'
+    };
+  }
+  if (tx.type === 'payment') {
+    return {
+      svg: SVG.card,
+      bg: 'var(--primary-soft)',
+      fg: 'var(--primary)'
+    };
+  }
+  if (tx.type === 'transfer') {
+    return {
+      svg: SVG.swap,
+      bg: 'var(--primary-soft)',
+      fg: 'var(--primary)'
+    };
+  }
+  const cat = String(tx.category || '').toLowerCase();
+  if (cat.includes('aliment')) {
+    return {
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>`,
+      bg: 'var(--warn-soft)',
+      fg: 'var(--warn)'
+    };
+  }
+  if (cat.includes('transport') || cat.includes('pasaj')) {
+    return {
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>`,
+      bg: 'var(--primary-soft)',
+      fg: 'var(--primary)'
+    };
+  }
+  if (cat.includes('servicio') || cat.includes('celular')) {
+    return {
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+      bg: 'rgba(124, 58, 237, 0.12)',
+      fg: '#7c3aed'
+    };
+  }
+  if (cat.includes('vivienda') || cat.includes('casa')) {
+    return {
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>`,
+      bg: 'var(--primary-soft)',
+      fg: 'var(--primary)'
+    };
+  }
+  if (cat.includes('salud')) {
+    return {
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`,
+      bg: 'var(--danger-soft)',
+      fg: 'var(--danger)'
+    };
+  }
+  if (cat.includes('ocio') || cat.includes('salid')) {
+    return {
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7z"/></svg>`,
+      bg: 'rgba(124, 58, 237, 0.12)',
+      fg: '#7c3aed'
+    };
+  }
+  if (cat.includes('hormiga')) {
+    return {
+      svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>`,
+      bg: 'var(--warn-soft)',
+      fg: 'var(--warn)'
+    };
+  }
+  return {
+    svg: SVG.expense,
+    bg: 'var(--danger-soft)',
+    fg: 'var(--danger)'
+  };
 }
 
 // ---------- VIEW 1: INICIO (PLASMA WALLET) ----------
@@ -1214,7 +1284,7 @@ function renderTxRow(tx) {
   const isTransfer = tx.type === 'transfer';
   const incomingView =
     isTransfer && txAccountFilter !== 'all' && tx.targetAccountId === txAccountFilter;
-  const icon = isTransfer ? SVG.swap : isIncome ? SVG.income : isPay ? SVG.card : SVG.expense;
+  const vis = getTxCategoryVisual(tx);
   const colorClass = isTransfer
     ? incomingView
       ? 'text-accent'
@@ -1226,18 +1296,32 @@ function renderTxRow(tx) {
     : 'text-danger';
   const sign = isTransfer ? (incomingView ? '+' : '') : isIncome ? '+' : '-';
 
+  const accShort = acc ? bankMeta(acc)?.name || accountDisplayName(acc) : '';
+  const targetShort = target ? bankMeta(target)?.name || accountDisplayName(target) : '';
+  const chLabel = tx.channel && CHANNELS[tx.channel] ? CHANNELS[tx.channel].label : '';
+
+  let shortSub = '';
+  if ((isTransfer || isPay) && targetShort) {
+    shortSub = `${accShort} → ${targetShort}`;
+  } else if (tx.counterparty) {
+    shortSub = [tx.counterparty, chLabel || accShort].filter(Boolean).join(' · ');
+  } else if (accShort && chLabel) {
+    shortSub = `${accShort} · ${chLabel}`;
+  } else {
+    shortSub = accShort || chLabel || tx.category || '';
+  }
+
   return `
-    <div class="tx-row tx-row-tap" data-open-tx="${tx.id}">
+    <div class="tx-row tx-row-tap" data-open-tx="${tx.id}" role="button" tabindex="0">
       <div class="tx-left">
-        <div class="tx-icon" style="background:var(--surface-muted);color:var(--text)">${icon}</div>
+        <div class="tx-icon" style="background:${vis.bg};color:${vis.fg}">${vis.svg}</div>
         <div class="tx-meta">
-          <div class="tx-desc">${esc(tx.desc)}${channelPill(tx)}</div>
-          <div class="tx-sub">${tx.counterparty ? `${esc(tx.counterparty)} · ` : ''}${esc(tx.category)} · ${acc ? esc(acc.name.replace('Tarjeta ', '').replace(' (Sueldo + Grati)', '')) : ''}${target ? ` → ${esc(target.name.replace('Tarjeta ', ''))}` : ''}</div>
+          <div class="tx-desc">${esc(tx.desc)}</div>
+          <div class="tx-sub">${esc(shortSub)}</div>
         </div>
       </div>
       <div class="tx-right">
         <span class="tx-amount ${colorClass} tabular ${state.hideBalance ? 'balance-masked' : ''}">${maskAmount(`${sign}${formatPEN(tx.amount)}`, state.hideBalance)}</span>
-        <button class="tx-del" data-del-tx="${tx.id}" aria-label="Eliminar">${SVG.trash}</button>
       </div>
     </div>
   `;
@@ -1252,11 +1336,11 @@ function getFilteredTransactions(searchQuery = '') {
       t.accountId === txAccountFilter ||
       t.targetAccountId === txAccountFilter;
     const chOk = txChannelFilter === 'all' || t.channel === txChannelFilter;
-    const q = searchQuery.toLowerCase();
+    const q = searchQuery.toLowerCase().trim();
     const qOk =
       !q ||
       t.desc.toLowerCase().includes(q) ||
-      t.category.toLowerCase().includes(q) ||
+      (t.category || '').toLowerCase().includes(q) ||
       (t.counterparty || '').toLowerCase().includes(q) ||
       t.date.includes(q);
     return monthOk && typeOk && accOk && chOk && qOk;
@@ -1264,7 +1348,20 @@ function getFilteredTransactions(searchQuery = '') {
 }
 
 function renderGroupedTransactions(list) {
-  if (!list.length) return `<p class="kpi-sub">Sin movimientos en este filtro.</p>`;
+  const hide = !!state.hideBalance;
+  const hasAnyFilter = getActiveTxFilterCount() > 0 || !!txSearchQuery.trim();
+  if (!list.length) {
+    return `
+      <div class="tx-empty-state">
+        <p class="kpi-sub">${hasAnyFilter ? 'No hay movimientos que coincidan con tus filtros.' : 'Sin movimientos registrados en este mes.'}</p>
+        ${
+          hasAnyFilter
+            ? `<button type="button" class="btn btn-sm btn-ghost" id="emptyClearFiltersBtn">Limpiar filtros</button>`
+            : `<button type="button" class="btn btn-sm btn-ink" id="emptyAddTxBtn">+ Registrar movimiento</button>`
+        }
+      </div>
+    `;
+  }
   const groups = {};
   list.forEach((tx) => {
     if (!groups[tx.date]) groups[tx.date] = [];
@@ -1280,10 +1377,11 @@ function renderGroupedTransactions(list) {
         0
       );
       const label = date === today ? `Hoy · ${date}` : date;
+      const netFormatted = `${dayNet >= 0 ? '+' : '-'}${formatPEN(Math.abs(dayNet))}`;
       return `
         <div class="date-group-header">
           <span>${label}</span>
-          <span class="mono">${dayNet >= 0 ? '+' : ''}${formatPEN(dayNet)}</span>
+          <span class="mono ${hide ? 'balance-masked' : ''}">${maskAmount(netFormatted, hide)}</span>
         </div>
         <div class="list-stack">
           ${items.map(renderTxRow).join('')}
@@ -1293,58 +1391,85 @@ function renderGroupedTransactions(list) {
     .join('');
 }
 
+function renderActiveFilterSummary() {
+  const tags = [];
+  const typeNames = {
+    income: 'Ingresos',
+    expense: 'Gastos',
+    payment: 'Pago tarjeta',
+    transfer: 'Entre cuentas'
+  };
+  if (txFilterType !== 'all') tags.push(typeNames[txFilterType] || txFilterType);
+  if (txAccountFilter !== 'all') {
+    const acc = state.accounts.find((a) => a.id === txAccountFilter);
+    tags.push(acc ? bankMeta(acc)?.name || accountDisplayName(acc) : txAccountFilter);
+  }
+  if (txChannelFilter !== 'all') {
+    tags.push(CHANNELS[txChannelFilter]?.label || txChannelFilter);
+  }
+  if (!tags.length) return '';
+  return `
+    <div class="tx-active-filters">
+      <div class="tx-active-tags">
+        ${tags.map((t) => `<span class="badge badge-primary">${esc(t)}</span>`).join('')}
+      </div>
+      <button type="button" class="tx-clear-link" id="clearTxFiltersBtn">Limpiar</button>
+    </div>
+  `;
+}
+
 function renderTransactions() {
   const hide = !!state.hideBalance;
+  const mask = (v) => maskAmount(formatPEN(v), hide);
   const snap = getMonthlySnapshot(state, selectedMonth);
   const list = getFilteredTransactions(txSearchQuery);
-  const totalIn = list.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-  const totalOut = list.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-  const totalPay = list.filter((t) => t.type === 'payment').reduce((s, t) => s + t.amount, 0);
-  const netFlow = totalIn - totalOut - totalPay;
+  const activeFilterCount = getActiveTxFilterCount();
 
   return `
     <div class="month-switcher">
-      <button type="button" class="month-nav-btn" id="prevMonthBtn" aria-label="Mes anterior">‹</button>
+      <button type="button" class="month-arrow" id="prevMonthBtn" aria-label="Mes anterior">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
       <span class="month-label">${esc(snap.monthLabel)}</span>
-      <button type="button" class="month-nav-btn" id="nextMonthBtn" aria-label="Mes siguiente">›</button>
+      <button type="button" class="month-arrow" id="nextMonthBtn" aria-label="Mes siguiente">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
     </div>
 
-    <section class="hero-balance" style="padding-top:4px">
-      <span class="hero-label">Balance del mes</span>
-      <div class="hero-amount tabular ${netFlow >= 0 ? 'text-accent' : 'text-danger'} ${hide ? 'balance-masked' : ''}" data-count-to="${hide ? '' : Math.abs(netFlow)}" data-prefix="${netFlow >= 0 ? '+' : '-'}">
-        ${maskAmount(`${netFlow >= 0 ? '+' : '-'}${formatPEN(Math.abs(netFlow))}`, hide)}
+    <section class="tx-summary-compact" aria-label="Resumen mensual">
+      <div class="tx-sum-col">
+        <span class="tx-sum-label">Ingresos</span>
+        <span class="tx-sum-val text-accent ${hide ? 'balance-masked' : ''}">${mask(snap.income)}</span>
       </div>
-      <div class="hero-sub-pills">
-        <span class="badge badge-accent">Ingresos ${maskAmount(`+${formatPEN(totalIn)}`, hide)}</span>
-        <span class="badge badge-danger">Gastos ${maskAmount(`-${formatPEN(totalOut)}`, hide)}</span>
-        <span class="badge badge-primary">Pago tarjeta ${maskAmount(formatPEN(totalPay), hide)}</span>
+      <div class="tx-sum-col">
+        <span class="tx-sum-label">Gastos</span>
+        <span class="tx-sum-val text-danger ${hide ? 'balance-masked' : ''}">${mask(snap.expenses)}</span>
+      </div>
+      <div class="tx-sum-col">
+        <span class="tx-sum-label">Balance</span>
+        <span class="tx-sum-val ${snap.balance >= 0 ? 'text-accent' : 'text-danger'} ${hide ? 'balance-masked' : ''}">${maskAmount(`${snap.balance >= 0 ? '+' : '-'}${formatPEN(Math.abs(snap.balance))}`, hide)}</span>
       </div>
     </section>
 
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">Actividad de los últimos 14 días</h3>
-        <span class="badge badge-neutral" id="barTapPill">Toca una barra para ver detalle</span>
+    <section class="tx-toolbar">
+      <div class="tx-search-wrap">
+        <span class="tx-search-icon" aria-hidden="true">${SVG.search}</span>
+        <input type="search" id="txSearch" value="${esc(txSearchQuery)}" placeholder="Buscar concepto, persona..." aria-label="Buscar movimientos" />
       </div>
-      ${render14DayBars()}
+      <button type="button" class="tx-filter-btn ${activeFilterCount > 0 ? 'has-active' : ''}" id="openTxFiltersBtn" aria-label="Abrir filtros">
+        ${SVG.filter}
+        <span>Filtros</span>
+        ${activeFilterCount > 0 ? `<span class="filter-count-pill">${activeFilterCount}</span>` : ''}
+      </button>
     </section>
 
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">Historial (${list.length})</h3>
-        <div style="display:flex;gap:8px">
-          <input type="search" id="txSearch" value="${esc(txSearchQuery)}" placeholder="Buscar..." aria-label="Buscar movimientos" style="min-height:38px;background:var(--surface-strong);border:1px solid var(--border);border-radius:999px;padding:6px 12px;color:var(--text);font-size:0.82rem;width:130px" />
-          <button class="btn btn-sm btn-ink" id="txViewAddBtn">+ Nuevo</button>
-        </div>
+    ${renderActiveFilterSummary()}
+
+    <section>
+      <div class="section-header" style="margin-bottom:6px">
+        <h3 class="section-title" id="txCountLabel">Historial (${list.length})</h3>
+        <span class="kpi-sub">Toca una fila para editar</span>
       </div>
-      <div class="filter-bar">
-        <button class="chip ${txFilterType === 'all' ? 'active' : ''}" data-filter-type="all">Todos</button>
-        <button class="chip ${txFilterType === 'income' ? 'active' : ''}" data-filter-type="income">Ingresos</button>
-        <button class="chip ${txFilterType === 'expense' ? 'active' : ''}" data-filter-type="expense">Gastos</button>
-        <button class="chip ${txFilterType === 'payment' ? 'active' : ''}" data-filter-type="payment">Pago tarjeta</button>
-        <button class="chip ${txFilterType === 'transfer' ? 'active' : ''}" data-filter-type="transfer">Entre cuentas</button>
-      </div>
-      ${renderMovementFilters()}
       <div class="list-stack" id="txFullList">
         ${renderGroupedTransactions(list)}
       </div>
@@ -1352,7 +1477,7 @@ function renderTransactions() {
   `;
 }
 
-// ---------- VIEW 3: TARJETAS (PLASMA METALLIC TIERS + 1-TAP FREEZE) ----------
+// ---------- VIEW 3: CUENTAS (COPILOTO VIVO "RADAR DE PAGOS" + TARJETAS + CUENTAS) ----------
 
 function getBrandClass(acc) {
   if (acc.id === 'debit-emergency') return 'brand-ef';
@@ -1365,8 +1490,112 @@ function getBrandClass(acc) {
   return 'brand-io';
 }
 
+function renderPaymentRadar(radar, hide) {
+  const mask = (v) => maskAmount(formatPEN(v), hide);
+  const maskClass = hide ? 'balance-masked' : '';
+  const visibleItems = radarShowAll ? radar.items : radar.items.slice(0, 4);
+  const hasMore = radar.items.length > 4;
+  const surplus = radar.balanceAfterDue >= 0;
+
+  const paydayBanner = radar.nextPayday
+    ? `<button type="button" class="radar-payday-strip" id="radarConfigPaydays">
+         <span class="radar-payday-dot" aria-hidden="true"></span>
+         <span>Próximo cobro: <strong>Día ${radar.nextPayday.day}</strong> · ${esc(radar.nextPayday.label)} (${mask(radar.nextPayday.amount)}) · ${radar.nextPayday.daysUntil === 0 ? 'Hoy' : radar.nextPayday.daysUntil === 1 ? 'Mañana' : `en ${radar.nextPayday.daysUntil} días`}</span>
+       </button>`
+    : `<button type="button" class="radar-payday-strip is-empty" id="radarConfigPaydays">
+         ${SVG.calendar}
+         <span>Configura tus días de cobro para recomendaciones a medida</span>
+       </button>`;
+
+  const timelineHtml =
+    radar.items.length === 0
+      ? `<div class="radar-empty">
+           <span class="radar-dot lvl-ok"></span>
+           <span>No tienes tarjetas ni suscripciones pendientes por pagar.</span>
+         </div>`
+      : `
+        <div class="radar-timeline">
+          ${visibleItems
+            .map((item) => {
+              const kindLabel = item.kind === 'credit' ? 'Tarjeta' : 'Suscripción';
+              const adviceText = hide ? item.adviceMasked : item.advice;
+              const actionBtn =
+                item.kind === 'credit'
+                  ? `<button type="button" class="radar-act-btn" data-quick-pay="${item.accountId}">Pagar</button>`
+                  : `<button type="button" class="radar-act-btn is-sub" data-radar-pay-sub="${item.id}" data-radar-month="${item.monthKey}" data-radar-name="${esc(item.name)}">${SVG.check}<span>Pagado</span></button>`;
+              return `
+                <div class="radar-item">
+                  <div class="radar-rail" aria-hidden="true">
+                    <span class="radar-dot lvl-${item.level}"></span>
+                  </div>
+                  <div class="radar-item-body">
+                    <div class="radar-item-top">
+                      <span class="radar-item-name">${esc(item.name)}</span>
+                      <span class="radar-kind-tag">${kindLabel}</span>
+                      <span class="radar-due-tag lvl-${item.level}">${esc(item.dueTag)}</span>
+                    </div>
+                    <div class="radar-advice act-${item.actionCode}">${esc(adviceText)}</div>
+                  </div>
+                  <div class="radar-item-right">
+                    <span class="radar-item-amt mono ${maskClass}">${mask(item.amount)}</span>
+                    ${actionBtn}
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+        ${
+          hasMore
+            ? `<button type="button" class="radar-toggle-btn" id="radarToggleAllBtn">${radarShowAll ? 'Ver menos' : `Ver todas (${radar.items.length})`}</button>`
+            : ''
+        }
+      `;
+
+  return `
+    <section class="radar-card tone-${radar.tone}" aria-label="Copiloto Radar de Pagos">
+      <div class="radar-head">
+        <div class="radar-orb-wrap" aria-hidden="true">
+          <div class="radar-orb-ring"></div>
+          <div class="radar-orb tone-${radar.tone}"></div>
+        </div>
+        <div class="radar-title-wrap">
+          <div class="radar-head-top">
+            <span class="radar-kicker">Radar de Pagos</span>
+            <button type="button" class="radar-paydays-btn" id="openPaydaysBtn">
+              ${SVG.calendar}
+              <span>Mis cobros</span>
+            </button>
+          </div>
+          <h3 class="radar-headline">${esc(hide ? radar.headlineMasked : radar.headline)}</h3>
+          <p class="radar-subtext">${esc(hide ? radar.subtextMasked : radar.subtext)}</p>
+        </div>
+      </div>
+
+      <div class="radar-metrics">
+        <div class="radar-metric">
+          <span class="radar-metric-label">Falta pagar</span>
+          <span class="radar-metric-val ${radar.totalDue > 0 ? 'text-danger' : 'text-accent'} ${maskClass}">${mask(radar.totalDue)}</span>
+        </div>
+        <div class="radar-metric">
+          <span class="radar-metric-label">Efectivo hoy</span>
+          <span class="radar-metric-val ${maskClass}">${mask(radar.cashAvailable)}</span>
+        </div>
+        <div class="radar-metric">
+          <span class="radar-metric-label">${surplus ? 'Te sobra' : 'Te falta'}</span>
+          <span class="radar-metric-val ${surplus ? 'text-accent' : 'text-danger'} ${maskClass}">${mask(Math.abs(radar.balanceAfterDue))}</span>
+        </div>
+      </div>
+
+      ${paydayBanner}
+      ${timelineHtml}
+    </section>
+  `;
+}
+
 function renderCards() {
   const m = getMetrics(state);
+  const radar = getPaymentRadar(state);
   const debits = state.accounts.filter((a) => a.kind === 'debit');
   const credits = state.accounts.filter((a) => a.kind === 'credit');
   const totalLimit = credits
@@ -1375,21 +1604,16 @@ function renderCards() {
   const totalUtilPct = totalLimit > 0 ? (m.totalDebtPEN / totalLimit) * 100 : 0;
 
   const hide = !!state.hideBalance;
+  const mask = (v) => maskAmount(formatPEN(v), hide);
   const maskClass = hide ? 'balance-masked' : '';
+
   return `
-    <section class="hero-balance" style="padding-top:4px">
-      <span class="hero-label">Total por pagar</span>
-      <div class="hero-amount text-danger tabular ${maskClass}" data-count-to="${hide ? '' : m.totalDebtPEN}">${maskAmount(formatPEN(m.totalDebtPEN), hide)}</div>
-      <div class="hero-sub-pills">
-        <span class="badge badge-accent">En cuentas: ${maskAmount(formatPEN(m.totalDebit), hide)}</span>
-        <span class="badge ${m.netWorth >= 0 ? 'badge-accent' : 'badge-warn'}">Balance: ${maskAmount(formatPEN(m.netWorth), hide)}</span>
-      </div>
-    </section>
+    ${renderPaymentRadar(radar, hide)}
 
     <section class="card">
       ${renderBulletGraph({
         title: 'Uso de tus tarjetas',
-        valueLabel: `${totalUtilPct.toFixed(0)}% (${formatPEN(m.totalDebtPEN)} / ${formatPEN(totalLimit)})`,
+        valueLabel: `${totalUtilPct.toFixed(0)}% (${mask(m.totalDebtPEN)} / ${mask(totalLimit)})`,
         fillPct: totalUtilPct,
         targetPct: 30,
         safeZonePct: 30,
@@ -1423,15 +1647,15 @@ function renderCards() {
                     <div style="display:flex;justify-content:space-between;align-items:flex-start">
                       <div>
                         <span class="bank-glass-pill">${statusLabel}</span>
-                        <h4 style="margin-top:8px;font-size:1.05rem;font-weight:700">${c.name}</h4>
+                        <h4 style="margin-top:8px;font-size:1.05rem;font-weight:700">${esc(c.name)}</h4>
                       </div>
                       ${SVG.chip}
                     </div>
 
                     <div style="margin:14px 0 10px">
-                      <div class="bank-visual-num ${maskClass}">${formatPEN(c.balance)}</div>
+                      <div class="bank-visual-num ${maskClass}">${mask(c.balance)}</div>
                       <div style="font-size:0.74rem;opacity:0.8;margin-top:2px">
-                        Línea ${formatPEN(c.limit)} · Pago día ${c.dueDay || '-'}${c.usdDebt ? ` · +$${c.usdDebt.toFixed(2)} USD` : ''}
+                        Línea ${mask(c.limit)} · Pago día ${c.dueDay || '-'}${c.usdDebt ? ` · +$${c.usdDebt.toFixed(2)} USD` : ''}
                       </div>
                       <div style="height:5px;background:rgba(255,255,255,0.2);border-radius:99px;margin-top:8px;overflow:hidden">
                         <div style="height:100%;width:${util}%;background:${util > 30 ? '#fca5a5' : '#6ee7b7'}"></div>
@@ -1475,7 +1699,7 @@ function renderCards() {
             </div>
             <div style="margin:10px 0">
               <div style="font-size:0.85rem;opacity:0.85">${esc(d.name)}</div>
-              <div class="bank-visual-num ${maskClass}">${formatPEN(d.balance)}</div>
+              <div class="bank-visual-num ${maskClass}">${mask(d.balance)}</div>
             </div>
             <div style="display:flex;gap:8px">
               <button class="bank-btn ghost" data-edit-card="${d.id}">Ajustar</button>
@@ -2582,11 +2806,83 @@ function bindViewEvents() {
     };
   });
 
-  document.querySelectorAll('[data-open-tx]').forEach((row) => {
-    row.onclick = (e) => {
-      if (e.target.closest('[data-del-tx]')) return;
-      openTxDetail(row.dataset.openTx);
+  const bindTxListRows = (root = document) => {
+    root.querySelectorAll('[data-open-tx]').forEach((row) => {
+      row.onclick = () => openTxDetail(row.dataset.openTx);
+      row.onkeydown = (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          openTxDetail(row.dataset.openTx);
+        }
+      };
+    });
+    const emptyClear = root.getElementById
+      ? root.getElementById('emptyClearFiltersBtn')
+      : root.querySelector('#emptyClearFiltersBtn');
+    if (emptyClear) {
+      emptyClear.onclick = () => {
+        txFilterType = 'all';
+        txAccountFilter = 'all';
+        txChannelFilter = 'all';
+        txSearchQuery = '';
+        saveFilters();
+        haptic();
+        render();
+      };
+    }
+    const emptyAdd = root.getElementById
+      ? root.getElementById('emptyAddTxBtn')
+      : root.querySelector('#emptyAddTxBtn');
+    if (emptyAdd) emptyAdd.onclick = () => openTxModal('expense');
+  };
+  bindTxListRows(document);
+
+  const openTxFiltersBtn = document.getElementById('openTxFiltersBtn');
+  if (openTxFiltersBtn) openTxFiltersBtn.onclick = () => openTxFiltersModal();
+
+  const clearTxFiltersBtn = document.getElementById('clearTxFiltersBtn');
+  if (clearTxFiltersBtn) {
+    clearTxFiltersBtn.onclick = () => {
+      txFilterType = 'all';
+      txAccountFilter = 'all';
+      txChannelFilter = 'all';
+      saveFilters();
+      haptic();
+      render();
     };
+  }
+
+  const openPaydaysBtn = document.getElementById('openPaydaysBtn');
+  if (openPaydaysBtn) openPaydaysBtn.onclick = () => openPaydaysModal();
+
+  const radarConfigPaydays = document.getElementById('radarConfigPaydays');
+  if (radarConfigPaydays) radarConfigPaydays.onclick = () => openPaydaysModal();
+
+  const radarToggleAllBtn = document.getElementById('radarToggleAllBtn');
+  if (radarToggleAllBtn) {
+    radarToggleAllBtn.onclick = () => {
+      radarShowAll = !radarShowAll;
+      haptic();
+      render();
+    };
+  }
+
+  document.querySelectorAll('[data-radar-pay-sub]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const subId = btn.dataset.radarPaySub;
+      const monthKey = btn.dataset.radarMonth;
+      const subName = btn.dataset.radarName || 'Suscripción';
+      const res = toggleSubscriptionPaid(state, subId, monthKey, activeUser());
+      haptic(12);
+      render();
+      if (res.paid) {
+        showToast(`${subName} marcado como pagado`, () => {
+          toggleSubscriptionPaid(state, subId, monthKey, activeUser());
+          showToast('Pago revertido');
+          render();
+        });
+      }
+    });
   });
 
   document.querySelectorAll('[data-edit-budget]').forEach((row) => {
@@ -2718,11 +3014,13 @@ function bindViewEvents() {
       txSearchQuery = e.target.value;
       saveFilters();
       const list = getFilteredTransactions(txSearchQuery);
+      const countEl = document.getElementById('txCountLabel');
+      if (countEl) countEl.textContent = `Historial (${list.length})`;
       const container = document.getElementById('txFullList');
-      container.innerHTML = renderGroupedTransactions(list);
-      container.querySelectorAll('[data-del-tx]').forEach((btn) => {
-        btn.addEventListener('click', () => handleDeleteTx(btn.dataset.delTx));
-      });
+      if (container) {
+        container.innerHTML = renderGroupedTransactions(list);
+        bindTxListRows(container);
+      }
     });
   }
 
@@ -3101,34 +3399,44 @@ function openTxDetail(txId) {
   if (!tx) return;
   const modal = document.getElementById('txDetailModal');
   const titleEl = document.getElementById('txDetailTitle');
-  const bodyEl = document.getElementById('txDetailBody');
+  const contentEl = document.getElementById('txDetailContent');
+  if (!modal || !contentEl) return;
+
   const acc = state.accounts.find((a) => a.id === tx.accountId);
   const target = tx.targetAccountId ? state.accounts.find((a) => a.id === tx.targetAccountId) : null;
   const typeLabel =
-    tx.type === 'income' ? 'Ingreso' : tx.type === 'payment' ? 'Pago TC' : tx.type === 'transfer' ? 'Entre cuentas' : 'Gasto';
+    tx.type === 'income'
+      ? 'Ingreso'
+      : tx.type === 'payment'
+      ? 'Pago tarjeta'
+      : tx.type === 'transfer'
+      ? 'Entre cuentas'
+      : 'Gasto';
+  const sign = tx.type === 'income' ? '+' : tx.type === 'transfer' ? '' : '-';
+  const colorClass =
+    tx.type === 'income' ? 'text-accent' : tx.type === 'expense' ? 'text-danger' : 'text-primary';
 
   titleEl.textContent = tx.desc || typeLabel;
-  bodyEl.innerHTML = `
+  contentEl.innerHTML = `
     <div style="text-align:center;padding:8px 0 4px">
-      <div class="balance-hero tabular" style="font-size:2rem">${tx.type === 'income' ? '+' : tx.type === 'transfer' ? '' : '-'}${formatPEN(tx.amount)}</div>
+      <div class="balance-hero tabular ${colorClass}" style="font-size:2rem;font-weight:800;letter-spacing:-0.04em">${maskAmount(`${sign}${formatPEN(tx.amount)}`, state.hideBalance)}</div>
       <div class="kpi-sub">${esc(tx.date)} · ${esc(typeLabel)}</div>
     </div>
     <div class="wallet-card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;font-size:0.84rem">
-      <div class="list-head"><span class="kpi-sub">Cuenta</span><strong>${esc(acc ? acc.name : '—')}</strong></div>
-      ${target ? `<div class="list-head"><span class="kpi-sub">Destino</span><strong>${esc(target.name)}</strong></div>` : ''}
+      <div class="list-head"><span class="kpi-sub">Cuenta</span><strong>${esc(acc ? accountDisplayName(acc) : '—')}</strong></div>
+      ${target ? `<div class="list-head"><span class="kpi-sub">Destino</span><strong>${esc(accountDisplayName(target))}</strong></div>` : ''}
       <div class="list-head"><span class="kpi-sub">Categoría</span><strong>${esc(tx.category || '—')}</strong></div>
       ${tx.channel ? `<div class="list-head"><span class="kpi-sub">Canal</span><strong>${esc(CHANNELS[tx.channel]?.label || tx.channel)}</strong></div>` : ''}
       ${tx.counterparty ? `<div class="list-head"><span class="kpi-sub">Contacto</span><strong>${esc(tx.counterparty)}</strong></div>` : ''}
     </div>
+    <div class="form-row">
+      <button type="button" class="btn btn-ink btn-full" id="txDetailEdit">Editar</button>
+      <button type="button" class="btn btn-ghost btn-full" id="txDetailDup">Duplicar hoy</button>
+    </div>
+    <button type="button" class="btn btn-danger btn-full" id="txDetailDelete">Eliminar</button>
   `;
   modal.hidden = false;
 
-  document.getElementById('closeTxDetailModal').onclick = () => {
-    modal.hidden = true;
-  };
-  modal.onclick = (e) => {
-    if (e.target === modal) modal.hidden = true;
-  };
   document.getElementById('txDetailEdit').onclick = () => {
     modal.hidden = true;
     openTxModal(tx.type, {
@@ -3158,16 +3466,219 @@ function openTxDetail(txId) {
   };
   document.getElementById('txDetailDelete').onclick = () => {
     modal.hidden = true;
-    lastDeleted = structuredClone(tx);
-    deleteTransaction(state, tx.id, activeUser());
-    render();
-    showToast('Movimiento eliminado', () => {
-      if (!lastDeleted) return;
-      applyTransaction(state, lastDeleted, activeUser());
-      lastDeleted = null;
+    handleDeleteTx(tx.id);
+  };
+}
+
+function openTxFiltersModal() {
+  const modal = document.getElementById('txFiltersModal');
+  const content = document.getElementById('txFiltersContent');
+  if (!modal || !content) return;
+
+  let draftType = txFilterType;
+  let draftAccount = txAccountFilter;
+  let draftChannel = txChannelFilter;
+
+  const activeAccounts = state.accounts.filter((a) => a.strategy !== 'cancelled');
+  const channelKeys = ['yape', 'plin', 'card', 'cash', 'transfer', 'deposit'];
+  const typeOptions = [
+    { key: 'all', label: 'Todos' },
+    { key: 'expense', label: 'Gastos' },
+    { key: 'income', label: 'Ingresos' },
+    { key: 'payment', label: 'Pago tarjeta' },
+    { key: 'transfer', label: 'Entre cuentas' }
+  ];
+
+  const paint = () => {
+    content.innerHTML = `
+      <div class="filter-sheet-group">
+        <span class="filter-sheet-label">Tipo</span>
+        <div class="filter-bar" style="margin-bottom:0">
+          ${typeOptions
+            .map(
+              (o) =>
+                `<button type="button" class="chip ${draftType === o.key ? 'active' : ''}" data-draft-type="${o.key}">${o.label}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="filter-sheet-group">
+        <span class="filter-sheet-label">Cuenta</span>
+        <div class="filter-bar" style="margin-bottom:0">
+          <button type="button" class="chip ${draftAccount === 'all' ? 'active' : ''}" data-draft-acc="all">Todas</button>
+          ${activeAccounts
+            .map(
+              (a) =>
+                `<button type="button" class="chip ${draftAccount === a.id ? 'active' : ''}" data-draft-acc="${a.id}">${esc(bankMeta(a) ? bankMeta(a).name : accountDisplayName(a))}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="filter-sheet-group">
+        <span class="filter-sheet-label">Canal</span>
+        <div class="filter-bar" style="margin-bottom:0">
+          <button type="button" class="chip ${draftChannel === 'all' ? 'active' : ''}" data-draft-ch="all">Todos</button>
+          ${channelKeys
+            .map(
+              (c) =>
+                `<button type="button" class="chip channel-chip ${draftChannel === c ? 'active' : ''}" style="--ch:${CHANNELS[c].color}" data-draft-ch="${c}">${CHANNELS[c].label}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="form-row" style="margin-top:6px">
+        <button type="button" class="btn btn-ghost btn-full" id="txFiltersResetBtn">Limpiar filtros</button>
+        <button type="button" class="btn btn-ink btn-full" id="txFiltersApplyBtn">Aplicar</button>
+      </div>
+    `;
+
+    content.querySelectorAll('[data-draft-type]').forEach((b) => {
+      b.onclick = () => {
+        draftType = b.dataset.draftType;
+        haptic();
+        paint();
+      };
+    });
+    content.querySelectorAll('[data-draft-acc]').forEach((b) => {
+      b.onclick = () => {
+        draftAccount = b.dataset.draftAcc;
+        haptic();
+        paint();
+      };
+    });
+    content.querySelectorAll('[data-draft-ch]').forEach((b) => {
+      b.onclick = () => {
+        draftChannel = b.dataset.draftCh;
+        haptic();
+        paint();
+      };
+    });
+    document.getElementById('txFiltersResetBtn').onclick = () => {
+      txFilterType = 'all';
+      txAccountFilter = 'all';
+      txChannelFilter = 'all';
+      saveFilters();
+      modal.hidden = true;
+      haptic();
       render();
+    };
+    document.getElementById('txFiltersApplyBtn').onclick = () => {
+      txFilterType = draftType;
+      txAccountFilter = draftAccount;
+      txChannelFilter = draftChannel;
+      saveFilters();
+      modal.hidden = true;
+      haptic();
+      render();
+    };
+  };
+
+  paint();
+  modal.hidden = false;
+}
+
+function openPaydaysModal() {
+  const modal = document.getElementById('paydaysModal');
+  const content = document.getElementById('paydaysModalContent');
+  if (!modal || !content) return;
+
+  let draft = Array.isArray(state.paydays)
+    ? state.paydays.map((p) => ({ ...p }))
+    : [];
+  if (draft.length === 0) {
+    draft.push({ id: `pay-${Date.now()}`, label: 'Sueldo', day: 15, amount: '' });
+  }
+
+  const syncDraftFromInputs = () => {
+    const rows = content.querySelectorAll('[data-payday-idx]');
+    rows.forEach((row) => {
+      const idx = Number(row.dataset.paydayIdx);
+      if (!draft[idx]) return;
+      draft[idx].label = row.querySelector('[data-pd-label]')?.value || '';
+      draft[idx].day = row.querySelector('[data-pd-day]')?.value || '';
+      draft[idx].amount = row.querySelector('[data-pd-amount]')?.value || '';
     });
   };
+
+  const paint = () => {
+    content.innerHTML = `
+      <p class="kpi-sub">Indica los días del mes en que recibes ingresos para calcular cuándo pagar cada tarjeta o suscripción.</p>
+      <form id="paydaysForm" class="form-stack">
+        <div class="form-stack" id="paydaysRowsWrap">
+          ${
+            draft.length === 0
+              ? `<p class="kpi-sub" style="text-align:center;padding:8px 0">Sin fechas de cobro configuradas.</p>`
+              : draft
+                  .map(
+                    (p, i) => `
+                  <div class="payday-row" data-payday-idx="${i}">
+                    <div class="payday-row-top">
+                      <input type="text" data-pd-label value="${esc(p.label)}" placeholder="Ej. Sueldo quincena" maxlength="40" aria-label="Descripción del cobro" />
+                      <button type="button" class="payday-del-btn" data-pd-del="${i}" aria-label="Quitar cobro">${SVG.trash}</button>
+                    </div>
+                    <div class="payday-row-grid">
+                      <label class="field">
+                        <span>Día (1–31)</span>
+                        <input type="number" min="1" max="31" required data-pd-day value="${esc(p.day)}" inputmode="numeric" placeholder="15" />
+                      </label>
+                      <label class="field">
+                        <span>Monto estimado (S/)</span>
+                        <input type="number" step="0.01" min="0" data-pd-amount value="${esc(p.amount)}" inputmode="decimal" placeholder="1200" />
+                      </label>
+                    </div>
+                  </div>
+                `
+                  )
+                  .join('')
+          }
+        </div>
+        <button type="button" class="btn btn-ghost btn-full" id="addPaydayRowBtn">+ Agregar fecha de cobro</button>
+        <button type="submit" class="btn btn-ink btn-full" style="min-height:48px">Guardar cobros</button>
+      </form>
+    `;
+
+    content.querySelectorAll('[data-pd-del]').forEach((btn) => {
+      btn.onclick = () => {
+        syncDraftFromInputs();
+        draft.splice(Number(btn.dataset.pdDel), 1);
+        haptic();
+        paint();
+      };
+    });
+
+    const addBtn = document.getElementById('addPaydayRowBtn');
+    if (addBtn) {
+      addBtn.onclick = () => {
+        syncDraftFromInputs();
+        if (draft.length >= 8) {
+          showToast('Máximo 8 fechas de cobro');
+          return;
+        }
+        draft.push({ id: `pay-${Date.now()}-${draft.length}`, label: '', day: 30, amount: '' });
+        haptic();
+        paint();
+      };
+    }
+
+    const form = document.getElementById('paydaysForm');
+    if (form) {
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        syncDraftFromInputs();
+        savePaydays(state, draft, activeUser());
+        modal.hidden = true;
+        haptic(12);
+        showToast('Fechas de cobro guardadas');
+        render();
+      };
+    }
+  };
+
+  paint();
+  modal.hidden = false;
 }
 
 document.getElementById('cardKind').addEventListener('change', toggleCardFields);

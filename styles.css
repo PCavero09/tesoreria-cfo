@@ -793,6 +793,7 @@ body {
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex: 1;
 }
 
 .tx-icon {
@@ -804,7 +805,10 @@ body {
   flex-shrink: 0;
 }
 
-.tx-meta { min-width: 0; }
+.tx-meta {
+  min-width: 0;
+  flex: 1;
+}
 .tx-desc {
   font-size: 0.92rem;
   font-weight: 600;
@@ -815,6 +819,9 @@ body {
 .tx-sub {
   font-size: 0.74rem;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tx-right {
@@ -2470,5 +2477,616 @@ details.apple-disclosure summary {
 @media (max-width: 768px), (pointer: coarse) {
   .numpad {
     display: none !important;
+  }
+}
+
+/* ---------- v17: CLEAN MOVIMIENTOS & COPILOTO VIVO "RADAR DE PAGOS" ---------- */
+
+.tx-summary-compact {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 14px 12px;
+  border-radius: 20px;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-soft);
+}
+.tx-sum-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 0 4px;
+}
+.tx-sum-col + .tx-sum-col {
+  border-left: 1px solid var(--border);
+  padding-left: 10px;
+}
+.tx-sum-label {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.tx-sum-val {
+  font-size: clamp(0.88rem, 3.6vw, 1.06rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tx-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tx-search-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-soft);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.tx-search-wrap:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.tx-search-icon {
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.tx-search-wrap input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  outline: none;
+}
+.tx-search-wrap input::placeholder {
+  color: var(--text-muted);
+}
+
+.tx-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-soft);
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.tx-filter-btn:active { transform: scale(0.95); }
+.tx-filter-btn.has-active {
+  background: var(--ink);
+  color: var(--ink-inv);
+  border-color: transparent;
+}
+.filter-count-pill {
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ink-inv);
+  color: var(--ink);
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.tx-active-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+.tx-active-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tx-clear-link {
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  min-height: 36px;
+  padding: 4px 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tx-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 16px;
+  text-align: center;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+}
+
+.filter-sheet-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.filter-sheet-group:last-of-type {
+  border-bottom: none;
+}
+.filter-sheet-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* Copiloto Vivo: Radar de Pagos */
+.radar-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  padding: 18px;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+[data-theme="light"] .radar-card.tone-ok {
+  background: linear-gradient(155deg, #ffffff 0%, #eff6ff 65%, #ecfdf5 100%);
+  border-color: rgba(37, 99, 235, 0.16);
+}
+[data-theme="light"] .radar-card.tone-warn {
+  background: linear-gradient(155deg, #ffffff 0%, #fffbeb 100%);
+  border-color: rgba(217, 119, 6, 0.22);
+}
+[data-theme="light"] .radar-card.tone-danger {
+  background: linear-gradient(155deg, #ffffff 0%, #fef2f2 100%);
+  border-color: rgba(220, 38, 38, 0.22);
+}
+[data-theme="dark"] .radar-card.tone-ok {
+  background: linear-gradient(155deg, #171f30 0%, #141a26 100%);
+  border-color: rgba(10, 132, 255, 0.24);
+}
+[data-theme="dark"] .radar-card.tone-warn {
+  background: linear-gradient(155deg, #241e14 0%, #1a1814 100%);
+  border-color: rgba(255, 159, 10, 0.24);
+}
+[data-theme="dark"] .radar-card.tone-danger {
+  background: linear-gradient(155deg, #27171a 0%, #1a1417 100%);
+  border-color: rgba(255, 69, 58, 0.28);
+}
+
+.radar-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.radar-orb-wrap {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  margin-top: 2px;
+}
+.radar-orb-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px solid var(--primary);
+  opacity: 0.26;
+  will-change: transform, opacity;
+  animation: orbRingPulse 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.radar-card.tone-warn .radar-orb-ring { border-color: var(--warn); }
+.radar-card.tone-danger .radar-orb-ring { border-color: var(--danger); }
+
+.radar-orb {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  will-change: transform, opacity;
+  animation: orbBreathe 3.2s ease-in-out infinite;
+  box-shadow:
+    inset 0 4px 8px rgba(255, 255, 255, 0.55),
+    inset 0 -5px 10px rgba(0, 0, 0, 0.22);
+}
+.radar-orb.tone-ok {
+  background: radial-gradient(circle at 30% 28%, #67e8f9 0%, #2563eb 62%, #1d4ed8 100%);
+}
+.radar-orb.tone-warn {
+  background: radial-gradient(circle at 30% 28%, #fde68a 0%, #f59e0b 60%, #b45309 100%);
+}
+.radar-orb.tone-danger {
+  background: radial-gradient(circle at 30% 28%, #fca5a5 0%, #ef4444 58%, #991b1b 100%);
+}
+
+@keyframes orbBreathe {
+  0%, 100% { transform: scale(0.95); opacity: 0.94; }
+  50% { transform: scale(1.05); opacity: 1; }
+}
+@keyframes orbRingPulse {
+  0% { transform: scale(0.86); opacity: 0.42; }
+  70% { transform: scale(1.24); opacity: 0; }
+  100% { transform: scale(1.24); opacity: 0; }
+}
+
+.radar-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.radar-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.radar-kicker {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--primary);
+}
+.radar-card.tone-warn .radar-kicker { color: var(--warn); }
+.radar-card.tone-danger .radar-kicker { color: var(--danger); }
+
+.radar-paydays-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  color: var(--text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background-color 0.14s ease;
+}
+.radar-paydays-btn:active { transform: scale(0.95); }
+
+.radar-headline {
+  font-size: 1.04rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.radar-subtext {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.38;
+  text-wrap: pretty;
+}
+
+.radar-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 16px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+.radar-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.radar-metric-label {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.radar-metric-val {
+  font-size: clamp(0.86rem, 3.5vw, 1.02rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.radar-payday-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  min-height: 40px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 0.14s ease, transform 0.12s ease;
+}
+.radar-payday-strip strong { color: var(--text); }
+.radar-payday-strip:active { transform: scale(0.99); }
+.radar-payday-strip.is-empty {
+  color: var(--primary);
+  border-style: dashed;
+}
+.radar-payday-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.radar-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.radar-timeline {
+  display: flex;
+  flex-direction: column;
+}
+.radar-item {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.radar-item:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+.radar-item:first-child {
+  padding-top: 2px;
+}
+
+.radar-rail {
+  position: relative;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.radar-rail::before {
+  content: '';
+  position: absolute;
+  top: -10px;
+  bottom: -10px;
+  width: 2px;
+  background: var(--border);
+}
+.radar-item:first-child .radar-rail::before { top: 50%; }
+.radar-item:last-child .radar-rail::before { bottom: 50%; }
+.radar-item:only-child .radar-rail::before { display: none; }
+
+.radar-dot {
+  position: relative;
+  z-index: 1;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 2px solid var(--surface-solid);
+}
+.radar-dot.lvl-danger {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+.radar-dot.lvl-warn {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-soft);
+}
+.radar-dot.lvl-ok {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.radar-item-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.radar-item-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.radar-item-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.radar-kind-tag {
+  font-size: 0.66rem;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+.radar-due-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+.radar-due-tag.lvl-danger { background: var(--danger-soft); color: var(--danger); }
+.radar-due-tag.lvl-warn { background: var(--warn-soft); color: var(--warn); }
+.radar-due-tag.lvl-ok { background: var(--accent-soft); color: var(--accent); }
+
+.radar-advice {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+.radar-advice.act-pay_now { color: var(--primary); }
+.radar-advice.act-shortfall { color: var(--danger); }
+.radar-advice.act-wait_payday { color: var(--warn); }
+
+.radar-item-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.radar-item-amt {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.radar-act-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ink);
+  color: var(--ink-inv);
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.radar-act-btn:active { transform: scale(0.94); }
+.radar-act-btn.is-sub {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.radar-toggle-btn {
+  width: 100%;
+  min-height: 40px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, transform 0.12s ease;
+}
+.radar-toggle-btn:active { transform: scale(0.98); }
+
+/* Paydays Editor Modal */
+.payday-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.payday-row-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.payday-row-top input {
+  flex: 1;
+  min-height: 40px;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 7px 12px;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.payday-row-top input:focus {
+  outline: 2px solid var(--primary);
+  border-color: transparent;
+}
+.payday-del-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.payday-del-btn:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+.payday-row-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radar-orb,
+  .radar-orb-ring {
+    animation: none !important;
   }
 }
