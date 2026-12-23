@@ -1,12 +1,12 @@
-const CACHE_NAME = 'mi-wallet-v18';
+const CACHE_NAME = 'mi-wallet-v19';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=18',
-  './app.js?v=18',
-  './auth.js?v=18',
-  './store.js?v=18',
-  './peru.js?v=18',
+  './styles.css?v=19',
+  './app.js?v=19',
+  './auth.js?v=19',
+  './store.js?v=19',
+  './peru.js?v=19',
   './manifest.json',
   './icon.svg'
 ];
@@ -48,5 +48,25 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(event.request))
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) {
+          try {
+            client.postMessage({ type: 'OPEN_RADAR' });
+          } catch {
+            // ignore
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('./#radar');
+      return null;
+    })
   );
 });

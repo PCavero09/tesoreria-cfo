@@ -974,6 +974,7 @@ body {
   overflow-y: auto;
   background: var(--bg-mesh);
   background-color: var(--surface-solid);
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: 28px 28px 0 0;
   padding: 16px 16px calc(18px + var(--safe-bottom));
@@ -997,6 +998,7 @@ body {
   text-align: center;
   font-size: 1rem;
   font-weight: 600;
+  color: var(--text);
 }
 
 .rate-pill {
@@ -1642,18 +1644,37 @@ details.apple-disclosure summary {
   display: inline-flex;
   align-items: baseline;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   min-height: 44px;
   padding: 4px 0;
 }
 .greeting-btn h2 {
-  font-size: 1.45rem;
+  font-size: clamp(1.18rem, 4.8vw, 1.45rem);
   font-weight: 800;
   letter-spacing: -0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .greeting-handle {
   font-size: 0.76rem;
   font-weight: 600;
   color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@media (max-width: 440px) {
+  .greeting-btn {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1px;
+  }
+  .topbar-actions {
+    gap: 2px;
+  }
 }
 
 .btn-icon-clean {
@@ -2661,6 +2682,7 @@ details.apple-disclosure summary {
   border-radius: 24px;
   padding: 18px;
   background: var(--surface-strong);
+  color: var(--text);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
   display: flex;
@@ -2775,8 +2797,8 @@ details.apple-disclosure summary {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 34px;
-  padding: 4px 11px;
+  min-height: 38px;
+  padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-solid);
@@ -2794,6 +2816,7 @@ details.apple-disclosure summary {
   font-weight: 800;
   letter-spacing: -0.025em;
   line-height: 1.25;
+  color: var(--text);
   text-wrap: balance;
 }
 .radar-subtext {
@@ -2861,6 +2884,58 @@ details.apple-disclosure summary {
   height: 7px;
   border-radius: 50%;
   background: var(--primary);
+  flex-shrink: 0;
+}
+
+.radar-remind-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.radar-remind-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.14s ease, border-color 0.14s ease;
+}
+@media (max-width: 330px) {
+  .radar-remind-bar {
+    grid-template-columns: 1fr;
+  }
+}
+.radar-remind-btn:active { transform: scale(0.96); }
+.radar-remind-btn.is-active {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
+.radar-remind-btn.is-blocked {
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+.radar-remind-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.radar-remind-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
   flex-shrink: 0;
 }
 
@@ -2953,6 +3028,7 @@ details.apple-disclosure summary {
   font-size: 0.88rem;
   font-weight: 700;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 .radar-kind-tag {
   font-size: 0.66rem;
@@ -2999,13 +3075,13 @@ details.apple-disclosure summary {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 36px;
-  padding: 5px 13px;
+  min-height: 40px;
+  padding: 6px 14px;
   border-radius: 999px;
   border: none;
   background: var(--ink);
   color: var(--ink-inv);
-  font-size: 0.75rem;
+  font-size: 0.76rem;
   font-weight: 700;
   cursor: pointer;
   transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
@@ -3082,6 +3158,12 @@ details.apple-disclosure summary {
   display: grid;
   grid-template-columns: 1fr 1.3fr;
   gap: 8px;
+}
+
+@media (min-width: 900px) {
+  .bottom-nav {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

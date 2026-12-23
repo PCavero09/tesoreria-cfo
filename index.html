@@ -27,7 +27,7 @@
   </script>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=18" />
+  <link rel="stylesheet" href="./styles.css?v=19" />
 </head>
 <body>
   <!-- PRO AUTH GATE (LOGIN + CREAR CUENTA) -->
@@ -47,11 +47,11 @@
           </div>
         </div>
         <h1 class="auth-title" id="authHeading">Mi Wallet</h1>
-        <p class="auth-sub" id="authSubtitle">Tu dinero claro, en un solo lugar</p>
+        <p class="auth-sub" id="authSubtitle">Tu dinero, siempre claro</p>
       </div>
 
       <div class="segmented auth-mode-tabs" id="authModeTabs" role="tablist">
-        <button type="button" class="seg-btn active" data-auth-mode="login" role="tab" aria-selected="true">Iniciar sesión</button>
+        <button type="button" class="seg-btn active" data-auth-mode="login" role="tab" aria-selected="true">Entrar</button>
         <button type="button" class="seg-btn" data-auth-mode="register" role="tab" aria-selected="false">Crear cuenta</button>
       </div>
 
@@ -69,30 +69,30 @@
           </label>
 
           <label class="auth-field">
-            <span class="auth-label">Contraseña o PIN</span>
+            <span class="auth-label">Clave o PIN</span>
             <div class="plasma-input-wrap" id="authPassBox">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              <input type="password" id="authSecret" required placeholder="Ingresa tu clave" aria-label="Contraseña o PIN" autocomplete="current-password" />
-              <button type="button" class="auth-pass-toggle" data-toggle-pass="authSecret" aria-label="Mostrar u ocultar contraseña"></button>
+              <input type="password" id="authSecret" required placeholder="Tu clave" aria-label="Clave o PIN" autocomplete="current-password" />
+              <button type="button" class="auth-pass-toggle" data-toggle-pass="authSecret" aria-label="Mostrar clave"></button>
             </div>
           </label>
 
           <div class="auth-row-meta">
             <label class="auth-check">
               <input type="checkbox" id="authRemember" checked />
-              <span>Mantener sesión</span>
+              <span>Recordarme</span>
             </label>
-            <button type="button" class="auth-link-btn" id="authGoRegisterBtn">¿Eres nuevo?</button>
+            <button type="button" class="auth-link-btn" id="authGoRegisterBtn">¿Sin cuenta?</button>
           </div>
 
           <div id="authFirstHint" class="auth-hint-pill" hidden>
-            Acceso inicial: <strong>@pcavero</strong> · PIN <strong>1234</strong>
+            Demo: <strong>@pcavero</strong> · PIN <strong>1234</strong>
           </div>
 
           <div id="authErrorMsg" class="auth-inline-error" role="alert" hidden></div>
 
           <button type="submit" class="btn btn-ink btn-full plasma-auth-btn" id="authSubmitBtn">
-            Iniciar sesión
+            Entrar
           </button>
         </form>
       </div>
@@ -101,7 +101,7 @@
       <div id="authRegisterPane" hidden>
         <form id="registerForm" class="form-stack" autocomplete="on">
           <label class="auth-field">
-            <span class="auth-label">Nombre completo</span>
+            <span class="auth-label">Nombre</span>
             <div class="plasma-input-wrap">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               <input type="text" id="regDisplayName" required placeholder="Ej. Paolo Cavero" maxlength="40" autocomplete="name" />
@@ -115,19 +115,19 @@
             </div>
             <div class="plasma-input-wrap">
               <span class="plasma-prefix">@</span>
-              <input type="text" id="regUsername" required placeholder="ej. paolo" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" />
+              <input type="text" id="regUsername" required placeholder="paolo" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" />
             </div>
           </label>
 
           <label class="auth-field">
             <div class="auth-label-row">
-              <span class="auth-label">Contraseña o PIN</span>
+              <span class="auth-label">Clave o PIN</span>
               <span class="auth-field-hint" id="regStrengthLabel">Mín. 4 caracteres</span>
             </div>
             <div class="plasma-input-wrap">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.55;flex-shrink:0"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               <input type="password" id="regSecret" required minlength="4" placeholder="Crea tu clave" autocomplete="new-password" />
-              <button type="button" class="auth-pass-toggle" data-toggle-pass="regSecret" aria-label="Mostrar u ocultar contraseña"></button>
+              <button type="button" class="auth-pass-toggle" data-toggle-pass="regSecret" aria-label="Mostrar clave"></button>
             </div>
             <div class="pass-strength-bar" id="regStrengthBar" aria-hidden="true">
               <span></span><span></span><span></span><span></span>
@@ -136,7 +136,7 @@
 
           <label class="auth-field">
             <div class="auth-label-row">
-              <span class="auth-label">Confirmar contraseña</span>
+              <span class="auth-label">Repite tu clave</span>
               <span class="auth-field-hint" id="regConfirmStatus"></span>
             </div>
             <div class="plasma-input-wrap">
@@ -146,7 +146,7 @@
           </label>
 
           <label class="auth-field">
-            <span class="auth-label">Efectivo inicial (opcional)</span>
+            <span class="auth-label">Saldo inicial (opcional)</span>
             <div class="plasma-input-wrap">
               <span class="plasma-prefix">S/</span>
               <input type="text" id="regInitialBalance" inputmode="decimal" placeholder="0.00" autocomplete="off" />
@@ -156,14 +156,14 @@
           <div id="regErrorMsg" class="auth-inline-error" role="alert" hidden></div>
 
           <button type="submit" class="btn btn-ink btn-full plasma-auth-btn" id="regSubmitBtn">
-            Crear cuenta y entrar
+            Crear cuenta
           </button>
         </form>
       </div>
 
       <div class="auth-trust-footer">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <span>Acceso cifrado SHA-256 · Privacidad local garantizada</span>
+        <span>Privado en tu dispositivo</span>
       </div>
     </div>
   </div>
@@ -205,37 +205,37 @@
         </button>
         <button class="nav-item" data-view="reports">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>Resumen y Ajustes</span>
+          <span>Resumen</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <button class="btn btn-ghost btn-sm btn-full" id="desktopUsersBtn">Usuarios & Sesión</button>
+        <button class="btn btn-ghost btn-sm btn-full" id="desktopUsersBtn">Cuenta</button>
         <div class="sync-pill" id="sidebarSyncStatus">
           <span class="dot offline"></span>
           <span>Local</span>
         </div>
-        <button class="btn btn-ink btn-full" id="desktopAddBtn">+ Registrar</button>
+        <button class="btn btn-ink btn-full" id="desktopAddBtn">+ Nuevo</button>
       </div>
     </aside>
 
     <!-- Main Content -->
     <main class="main-content">
       <header class="topbar">
-        <button class="greeting-btn" id="userMenuBtn" aria-label="Usuarios y Sesión">
+        <button class="greeting-btn" id="userMenuBtn" aria-label="Cuenta y seguridad">
           <h2 id="viewTitle">Hola, Paolo</h2>
           <span class="greeting-handle" id="topbarUsername">@pcavero</span>
         </button>
         <div class="topbar-actions">
-          <button class="btn-icon-clean" id="topbarPrivacyBtn" aria-label="Ocultar o mostrar saldos"></button>
-          <button class="btn-icon-clean" id="topbarBoltBtn" aria-label="Apuntar rápido Yape o Plin">
+          <button class="btn-icon-clean" id="topbarPrivacyBtn" aria-label="Ocultar saldos"></button>
+          <button class="btn-icon-clean" id="topbarBoltBtn" aria-label="Registro rápido">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           </button>
-          <button class="btn-icon-clean" id="topbarAlertBtn" aria-label="Alertas y Asesor">
+          <button class="btn-icon-clean" id="topbarAlertBtn" aria-label="Alertas">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span class="bell-dot" id="bellDot" hidden></span>
           </button>
-          <button class="btn-icon-clean" id="themeToggleBtn" aria-label="Cambiar tema"></button>
+          <button class="btn-icon-clean" id="themeToggleBtn" aria-label="Tema"></button>
         </div>
       </header>
 
@@ -278,7 +278,7 @@
       </div>
 
       <div style="text-align:center">
-        <span class="rate-pill" id="txRatePill">Meta diaria: S/ 100.00</span>
+        <span class="rate-pill" id="txRatePill">Monto en soles</span>
       </div>
 
       <form id="txForm" class="form-stack">
@@ -286,7 +286,7 @@
           <button type="button" class="seg-btn active" data-type="expense">Gasto</button>
           <button type="button" class="seg-btn" data-type="income">Ingreso</button>
           <button type="button" class="seg-btn" data-type="transfer">Mover</button>
-          <button type="button" class="seg-btn" data-type="payment">Pago TC</button>
+          <button type="button" class="seg-btn" data-type="payment">Tarjeta</button>
         </div>
 
         <div class="amount-box">
@@ -301,37 +301,37 @@
                 id="numpadInput"
                 class="amount-input"
                 placeholder="0.00"
-                aria-label="Monto en Soles"
+                aria-label="Monto en soles"
               />
             </div>
-            <div class="amount-sub" id="txAccountBalanceHint">Monto en Soles (S/)</div>
+            <div class="amount-sub" id="txAccountBalanceHint">En soles (S/)</div>
           </div>
           <select id="txAccount" class="account-inline-select" aria-label="Cuenta"></select>
         </div>
 
         <div class="amount-box" id="txTargetWrap" hidden style="padding:10px 14px">
-          <span class="amount-sub" id="txTargetLabel" style="font-weight:600;color:var(--text)">Tarjeta destino</span>
-          <select id="txTargetAccount" class="account-inline-select" aria-label="Tarjeta destino"></select>
+          <span class="amount-sub" id="txTargetLabel" style="font-weight:600;color:var(--text)">Destino</span>
+          <select id="txTargetAccount" class="account-inline-select" aria-label="Destino"></select>
         </div>
 
-        <div class="channel-row" id="txChannels" role="group" aria-label="Canal de pago"></div>
+        <div class="channel-row" id="txChannels" role="group" aria-label="Canal"></div>
 
         <div class="plasma-input-wrap" id="txCounterpartyWrap" hidden style="min-height:44px">
           <span class="plasma-prefix" id="txCounterpartyPrefix">Para</span>
-          <input type="text" id="txCounterparty" placeholder="Nombre del contacto (opcional)" maxlength="40" style="min-height:42px" />
+          <input type="text" id="txCounterparty" placeholder="Contacto (opcional)" maxlength="40" style="min-height:42px" />
         </div>
         <div class="quick-presets" id="txContacts" hidden></div>
 
         <div class="quick-presets" id="txPresets"></div>
 
         <details class="apple-disclosure" id="txPasteWrap">
-          <summary>Pegar notificación de Yape o Plin</summary>
-          <textarea id="txPasteText" class="paste-area" rows="2" placeholder="Ej. Juan Pérez te yapeó S/ 20.00"></textarea>
-          <button type="button" class="btn btn-sm btn-ghost" id="txPasteParseBtn" style="margin-top:6px">Detectar monto y contacto</button>
+          <summary>Pegar aviso Yape / Plin</summary>
+          <textarea id="txPasteText" class="paste-area" rows="2" placeholder="Ej. Juan te yapeó S/ 20.00"></textarea>
+          <button type="button" class="btn btn-sm btn-ghost" id="txPasteParseBtn" style="margin-top:6px">Detectar</button>
         </details>
 
         <div class="form-row">
-          <input type="text" id="txDesc" placeholder="Concepto opcional (ej. Menú)" aria-label="Concepto del movimiento" maxlength="60" style="min-height:42px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 12px;color:var(--text);font-size:0.86rem" />
+          <input type="text" id="txDesc" placeholder="Nota (opcional)" aria-label="Nota" maxlength="60" style="min-height:42px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 12px;color:var(--text);font-size:0.86rem" />
           <select id="txCategory" aria-label="Categoría" style="min-height:42px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 10px;color:var(--text);font-size:0.82rem"></select>
         </div>
         <input type="hidden" id="txAmount" value="0" />
@@ -357,7 +357,7 @@
           </button>
         </div>
 
-        <button type="submit" class="btn btn-ink btn-full" style="min-height:50px;margin-top:4px">Continuar</button>
+        <button type="submit" class="btn btn-ink btn-full" style="min-height:50px;margin-top:4px">Guardar</button>
       </form>
     </div>
   </div>
@@ -369,7 +369,7 @@
         <button type="button" class="btn-circle" data-close-modal="cardModal" aria-label="Cerrar">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
-        <h3 id="cardModalTitle">Tarjeta / Cuenta</h3>
+        <h3 id="cardModalTitle">Cuenta o tarjeta</h3>
         <div style="width:40px"></div>
       </div>
       <form id="cardForm" class="form-stack">
@@ -407,7 +407,7 @@
               <option value="bcp">BCP</option>
               <option value="bbva">BBVA</option>
               <option value="nacion">Banco de la Nación</option>
-              <option value="otro">Otro banco</option>
+              <option value="otro">Otro</option>
             </select>
           </label>
           <label class="field">
@@ -432,9 +432,9 @@
         <label class="field" id="cardStatusWrap">
           <span>Estado</span>
           <select id="cardStrategy">
-            <option value="active">Activa (&lt;30%)</option>
-            <option value="liquidate">Por cancelar</option>
-            <option value="cancelled">Cancelada</option>
+            <option value="active">Activa</option>
+            <option value="liquidate">Por cerrar</option>
+            <option value="cancelled">Cerrada</option>
           </select>
         </label>
         <button type="submit" class="btn btn-ink btn-full" style="min-height:48px;margin-top:6px">Guardar</button>
@@ -442,21 +442,21 @@
     </div>
   </div>
 
-  <!-- Modal: Plasma Multi-User & Security Center -->
+  <!-- Modal: Cuenta y seguridad -->
   <div class="modal-backdrop" id="usersModal" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="usersModalTitle">
       <div class="sheet-header">
         <button type="button" class="btn-circle" data-close-modal="usersModal" aria-label="Cerrar">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
-        <h3 id="usersModalTitle">Usuarios & Seguridad</h3>
+        <h3 id="usersModalTitle">Cuenta y seguridad</h3>
         <div style="width:40px"></div>
       </div>
       <div id="usersModalContent" class="form-stack"></div>
     </div>
   </div>
 
-  <!-- Modal: Detalle / Acciones de Movimiento (Editar / Duplicar / Eliminar) -->
+  <!-- Modal: Detalle de Movimiento -->
   <div class="modal-backdrop" id="txDetailModal" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="txDetailTitle">
       <div class="sheet-header">
@@ -470,7 +470,7 @@
     </div>
   </div>
 
-  <!-- Modal: Crear / Editar Suscripción o Pago Fijo (100% Editable) -->
+  <!-- Modal: Crear / Editar Suscripción -->
   <div class="modal-backdrop" id="subModal" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="subModalTitle">
       <div class="sheet-header">
@@ -486,8 +486,8 @@
       <form id="subForm" class="form-stack">
         <input type="hidden" id="subId" value="" />
         <label class="field">
-          <span>Servicio o pago fijo</span>
-          <input type="text" id="subName" required placeholder="Ej. Entel Plan, Spotify, Netflix, Internet" maxlength="36" />
+          <span>Nombre</span>
+          <input type="text" id="subName" required placeholder="Ej. Spotify, Netflix, Internet" maxlength="36" />
         </label>
         <div class="form-row">
           <label class="field">
@@ -504,11 +504,11 @@
         </div>
         <div class="form-row">
           <label class="field">
-            <span>Día de cobro (1–31)</span>
+            <span>Día (1–31)</span>
             <input type="number" min="1" max="31" id="subBillingDay" required value="15" inputmode="numeric" />
           </label>
           <label class="field">
-            <span>Frecuencia</span>
+            <span>Ciclo</span>
             <select id="subCycle">
               <option value="monthly">Mensual</option>
               <option value="yearly">Anual</option>
@@ -517,7 +517,7 @@
         </div>
         <div class="form-row">
           <label class="field">
-            <span>Cuenta / Tarjeta</span>
+            <span>Cuenta</span>
             <select id="subAccount"></select>
           </label>
           <label class="field">
@@ -526,17 +526,17 @@
           </label>
         </div>
         <div class="field">
-          <span>Ícono y color</span>
+          <span>Ícono</span>
           <div class="sub-icon-picker" id="subIconPicker"></div>
           <input type="hidden" id="subIconKey" value="phone" />
           <input type="hidden" id="subColor" value="#2563eb" />
         </div>
-        <button type="submit" class="btn btn-ink btn-full" style="min-height:48px;margin-top:4px">Guardar suscripción</button>
+        <button type="submit" class="btn btn-ink btn-full" style="min-height:48px;margin-top:4px">Guardar</button>
       </form>
     </div>
   </div>
 
-  <!-- Modal: Acción rápida de Suscripción (Marcar Pagado / Editar / Eliminar) -->
+  <!-- Modal: Acción rápida de Suscripción -->
   <div class="modal-backdrop" id="subDetailModal" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="subDetailTitle">
       <div class="sheet-header">
@@ -557,21 +557,21 @@
         <button type="button" class="btn-circle" data-close-modal="txFiltersModal" aria-label="Cerrar">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
-        <h3 id="txFiltersTitle">Filtrar movimientos</h3>
+        <h3 id="txFiltersTitle">Filtros</h3>
         <div style="width:40px"></div>
       </div>
       <div id="txFiltersContent" class="form-stack"></div>
     </div>
   </div>
 
-  <!-- Modal: Días de Cobro Editables (Copiloto Radar de Pagos) -->
+  <!-- Modal: Días de Cobro -->
   <div class="modal-backdrop" id="paydaysModal" hidden>
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="paydaysModalTitle">
       <div class="sheet-header">
         <button type="button" class="btn-circle" data-close-modal="paydaysModal" aria-label="Cerrar">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
-        <h3 id="paydaysModalTitle">Mis días de cobro</h3>
+        <h3 id="paydaysModalTitle">Días de cobro</h3>
         <div style="width:40px"></div>
       </div>
       <div id="paydaysModalContent" class="form-stack"></div>
@@ -579,6 +579,6 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="./app.js?v=18"></script>
+  <script type="module" src="./app.js?v=19"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import { isOperating } from './peru.js?v=18';
+import { isOperating } from './peru.js?v=19';
 
 const LEGACY_STORAGE_KEY = 'cfo_tesoreria_pro_v1';
 
@@ -9,32 +9,39 @@ function vaultKey(username = 'pcavero') {
 export const USD_RATE_EST = 3.85;
 
 export const DEFAULT_PCAVERO_PAYDAYS = [
-  { id: 'pay-7', label: 'Sueldo (2da quincena)', day: 7, amount: 1170 },
-  { id: 'pay-22', label: 'Sueldo (1ra quincena)', day: 22, amount: 630 }
+  { id: 'pay-7', label: 'Sueldo 65%', day: 7, amount: 1170 },
+  { id: 'pay-22', label: 'Sueldo 35%', day: 22, amount: 630 }
 ];
 
 export const CATEGORIES = {
   expense: [
-    'Alimentación',
-    'Transporte / Pasajes',
-    'Servicios / Celular',
-    'Vivienda / Aporte Casa',
+    'Comida',
+    'Transporte',
+    'Servicios',
+    'Casa',
     'Salud',
-    'Ocio / Salidas',
-    'Gasto Hormiga',
+    'Ocio',
+    'Pequeños gastos',
     'Otros'
   ],
   income: [
-    'Sueldo Oficina (35% - Día 22)',
-    'Sueldo Oficina (65% - Día 7)',
-    'Mozo Fin de Semana',
-    'Propinas Mozo',
-    'Gratificación / Bono',
-    'Otros Ingresos'
+    'Sueldo',
+    'Trabajo extra',
+    'Propinas',
+    'Bono',
+    'Otros ingresos'
   ],
-  payment: ['Pago Tarjeta de Crédito', 'Liquidación / Cancelación'],
-  transfer: ['Movimiento entre cuentas']
+  payment: ['Pago de tarjeta', 'Cierre de tarjeta'],
+  transfer: ['Entre cuentas']
 };
+
+export function createDefaultRadarAlerts() {
+  return {
+    enabled: false,
+    leadHours: 48,
+    notifiedMap: {}
+  };
+}
 
 export function createInitialState() {
   return {
@@ -47,12 +54,13 @@ export function createInitialState() {
     emergencyGoal: 1000,
     fixedCommitmentsRemaining: 300,
     categoryBudgets: {
-      Alimentación: 350,
-      'Transporte / Pasajes': 150,
-      'Gasto Hormiga': 100
+      Comida: 350,
+      Transporte: 150,
+      'Pequeños gastos': 100
     },
     subscriptions: [],
     paydays: DEFAULT_PCAVERO_PAYDAYS.map((p) => ({ ...p })),
+    radarAlerts: createDefaultRadarAlerts(),
     accounts: [
       {
         id: 'debit-main',
@@ -98,7 +106,7 @@ export function createInitialState() {
       },
       {
         id: 'debit-emergency',
-        name: 'Fondo de Emergencia',
+        name: 'Ahorro emergencia',
         kind: 'debit',
         balance: 0,
         limit: 0,
@@ -109,7 +117,7 @@ export function createInitialState() {
       },
       {
         id: 'debit-tips',
-        name: 'Micro-colchón Propinas',
+        name: 'Propinas',
         kind: 'debit',
         balance: 0,
         limit: 0,
@@ -153,7 +161,7 @@ export function createInitialState() {
       },
       {
         id: 'cc-io',
-        name: 'Tarjeta iO (Única Activa)',
+        name: 'Tarjeta iO',
         kind: 'credit',
         balance: 584.78,
         limit: 900,
@@ -169,10 +177,10 @@ export function createInitialState() {
         type: 'income',
         amount: 1812.08,
         date: '2026-12-18',
-        desc: 'Saldo inicial (Gratificación + Débito)',
+        desc: 'Saldo inicial',
         accountId: 'debit-main',
         targetAccountId: null,
-        category: 'Gratificación / Bono',
+        category: 'Bono',
         channel: 'deposit',
         counterparty: ''
       }
@@ -199,10 +207,11 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
     categoryBudgets: {},
     subscriptions: [],
     paydays: [],
+    radarAlerts: createDefaultRadarAlerts(),
     accounts: [
       {
         id: 'debit-main',
-        name: `Cuenta Principal (${displayName})`,
+        name: `Cuenta principal`,
         kind: 'debit',
         balance: bal,
         limit: 0,
@@ -214,7 +223,7 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
       },
       {
         id: 'debit-emergency',
-        name: 'Ahorro de Emergencia',
+        name: 'Ahorro emergencia',
         kind: 'debit',
         balance: 0,
         limit: 0,
@@ -232,10 +241,10 @@ export function createBlankUserState(displayName = 'Usuario', initialBalance = 0
             type: 'income',
             amount: bal,
             date: new Date().toISOString().slice(0, 10),
-            desc: 'Saldo de apertura',
+            desc: 'Saldo inicial',
             accountId: 'debit-main',
             targetAccountId: null,
-            category: 'Otros Ingresos'
+            category: 'Otros ingresos'
           }
         ]
       : [],
@@ -282,6 +291,15 @@ export function loadState(username = 'pcavero', userMeta = null) {
     if (!Array.isArray(parsed.subscriptions)) parsed.subscriptions = [];
     if (!Array.isArray(parsed.paydays)) {
       parsed.paydays = username === 'pcavero' ? DEFAULT_PCAVERO_PAYDAYS.map((p) => ({ ...p })) : [];
+    }
+    if (!parsed.radarAlerts || typeof parsed.radarAlerts !== 'object') {
+      parsed.radarAlerts = createDefaultRadarAlerts();
+    } else {
+      if (typeof parsed.radarAlerts.enabled !== 'boolean') parsed.radarAlerts.enabled = false;
+      if (!Number.isFinite(Number(parsed.radarAlerts.leadHours))) parsed.radarAlerts.leadHours = 48;
+      if (!parsed.radarAlerts.notifiedMap || typeof parsed.radarAlerts.notifiedMap !== 'object') {
+        parsed.radarAlerts.notifiedMap = {};
+      }
     }
     migratePeruAccounts(parsed, username);
     return parsed;
@@ -391,6 +409,13 @@ export function getMonthlySnapshot(state, yearMonth) {
   };
 }
 
+function formatISODate(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function clampedDate(year, monthIndex, dayOfMonth) {
   const lastDay = new Date(year, monthIndex + 1, 0).getDate();
   return new Date(year, monthIndex, Math.min(lastDay, Math.max(1, Math.round(dayOfMonth))));
@@ -476,6 +501,7 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
       const totalPEN = +((Number(c.balance) || 0) + (Number(c.usdDebt) || 0) * rate).toFixed(2);
       if (totalPEN <= 0.01) return null;
       const occ = c.dueDay ? nextOccurrenceOfDay(c.dueDay, today, false) : null;
+      const dueDateObj = occ ? occ.date : new Date(y, m - 1, today.getDate() + 30);
       return {
         id: c.id,
         kind: 'credit',
@@ -484,6 +510,8 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
         amount: totalPEN,
         usdDebt: Number(c.usdDebt) || 0,
         dueDay: c.dueDay || null,
+        dueDateISO: formatISODate(dueDateObj),
+        hasDueDay: Boolean(c.dueDay),
         daysUntilDue: occ ? occ.days : 30,
         strategy: c.strategy || 'active',
         frozen: !!c.frozen,
@@ -508,6 +536,8 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
         origAmount: s.amount,
         currency: s.currency,
         dueDay: s.day,
+        dueDateISO: formatISODate(dueDateObj),
+        hasDueDay: true,
         daysUntilDue,
         monthKey: currentMonthKey,
         accountId: s.accountId,
@@ -524,26 +554,28 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
     return b.amount - a.amount;
   });
 
-  // 3. Simulate cash cascade obligation by obligation
+  // 3. Simulate cash + per-payday bucket cascade obligation by obligation
   let runningCash = cashAvailable;
-  let allocatedFuturePayday = 0;
+  const paydayPool = upcomingPaydays.map((p) => ({ ...p, remaining: p.amount }));
 
   const items = sorted.map((item) => {
     const level =
       item.daysUntilDue <= 3 ? 'danger' : item.daysUntilDue <= 10 ? 'warn' : 'ok';
 
     let dueTag = `Día ${item.dueDay || '—'}`;
-    if (item.daysUntilDue < 0) dueTag = `Vencido (${Math.abs(item.daysUntilDue)}d)`;
-    else if (item.daysUntilDue === 0) dueTag = 'Vence hoy';
+    if (item.daysUntilDue < 0) dueTag = `Vencido ${Math.abs(item.daysUntilDue)}d`;
+    else if (item.daysUntilDue === 0) dueTag = 'Hoy';
     else if (item.daysUntilDue === 1) dueTag = 'Mañana';
-    else if (item.daysUntilDue <= 10) dueTag = `En ${item.daysUntilDue} días`;
+    else if (item.daysUntilDue <= 10) dueTag = `En ${item.daysUntilDue}d`;
 
     const canPayNow = runningCash >= item.amount - 0.005;
-    const paydaysInWindow = upcomingPaydays.filter(
-      (p) => p.daysUntil > 0 && p.daysUntil <= item.daysUntilDue
+    const eligiblePaydays = paydayPool.filter(
+      (p) => p.daysUntil >= 0 && p.daysUntil <= item.daysUntilDue
     );
-    const windowPaydayTotal = paydaysInWindow.reduce((s, p) => s + p.amount, 0);
-    const remainingWindowPayday = Math.max(0, windowPaydayTotal - allocatedFuturePayday);
+    const fundedPaydays = eligiblePaydays.filter((p) => p.remaining > 0.005);
+    const remainingWindowPayday = +fundedPaydays
+      .reduce((s, p) => s + p.remaining, 0)
+      .toFixed(2);
 
     let actionCode = 'reserve';
     let advice = '';
@@ -553,45 +585,60 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
       runningCash = +Math.max(0, runningCash - item.amount).toFixed(2);
       if (item.daysUntilDue <= 3) {
         actionCode = 'pay_now';
-        advice =
-          item.daysUntilDue < 0
-            ? `Paga ya · te quedan ${formatPEN(runningCash)} libres`
-            : `Paga hoy · te quedan ${formatPEN(runningCash)} libres`;
-        adviceMasked =
-          item.daysUntilDue < 0 ? 'Paga ya · tienes efectivo' : 'Paga hoy · tienes efectivo';
+        advice = `Paga hoy · quedan ${formatPEN(runningCash)}`;
+        adviceMasked = 'Paga hoy · tienes saldo';
       } else if (item.kind === 'credit' && item.strategy === 'liquidate') {
         actionCode = 'pay_now';
-        advice = 'Puedes cerrarla hoy y evitar intereses';
+        advice = 'Cierra hoy y ahorra intereses';
         adviceMasked = advice;
       } else {
         actionCode = 'reserve';
-        advice = `Reserva ${formatPEN(item.amount)} de tu efectivo`;
-        adviceMasked = 'Reserva este monto de tu efectivo';
+        advice = `Reserva ${formatPEN(item.amount)}`;
+        adviceMasked = 'Reserva este monto';
       }
-    } else if (paydaysInWindow.length > 0) {
-      const firstPay = paydaysInWindow[0];
-      const availableWithPayday = runningCash + remainingWindowPayday;
+    } else if (fundedPaydays.length > 0) {
+      const availableWithPayday = +(runningCash + remainingWindowPayday).toFixed(2);
       if (availableWithPayday >= item.amount - 0.005) {
-        const neededFromPayday = Math.max(0, item.amount - runningCash);
-        allocatedFuturePayday = +(allocatedFuturePayday + neededFromPayday).toFixed(2);
+        let stillNeeded = +(item.amount - Math.min(runningCash, item.amount)).toFixed(2);
         runningCash = +Math.max(0, runningCash - Math.min(runningCash, item.amount)).toFixed(2);
+        let coveringPayday = fundedPaydays[0];
+        for (const p of fundedPaydays) {
+          if (stillNeeded <= 0.005) break;
+          const take = Math.min(p.remaining, stillNeeded);
+          p.remaining = +Math.max(0, p.remaining - take).toFixed(2);
+          stillNeeded = +Math.max(0, stillNeeded - take).toFixed(2);
+          coveringPayday = p;
+        }
         actionCode = 'wait_payday';
-        advice = `Cubre con tu cobro del día ${firstPay.day}`;
+        advice =
+          coveringPayday.daysUntil === 0
+            ? 'Cubre con cobro de hoy'
+            : `Cubre con cobro día ${coveringPayday.day}`;
         adviceMasked = advice;
       } else {
         const gap = +(item.amount - availableWithPayday).toFixed(2);
-        allocatedFuturePayday = +(allocatedFuturePayday + remainingWindowPayday).toFixed(2);
+        const lastPayday = fundedPaydays[fundedPaydays.length - 1];
+        for (const p of fundedPaydays) {
+          p.remaining = 0;
+        }
         runningCash = 0;
         actionCode = 'shortfall';
-        advice = `Con el cobro del día ${firstPay.day} aún faltan ${formatPEN(gap)}`;
-        adviceMasked = `Con el cobro del día ${firstPay.day} aún falta efectivo`;
+        advice = `Con cobro día ${lastPayday.day} faltan ${formatPEN(gap)}`;
+        adviceMasked = `Con cobro día ${lastPayday.day} falta saldo`;
       }
+    } else if (eligiblePaydays.some((p) => p.amount === 0)) {
+      const zeroPayday = eligiblePaydays.find((p) => p.amount === 0);
+      const gap = +(item.amount - runningCash).toFixed(2);
+      runningCash = 0;
+      actionCode = 'shortfall';
+      advice = `Faltan ${formatPEN(gap)} · pon monto al día ${zeroPayday.day}`;
+      adviceMasked = `Falta saldo · pon monto al día ${zeroPayday.day}`;
     } else {
       const gap = +(item.amount - runningCash).toFixed(2);
       runningCash = 0;
       actionCode = 'shortfall';
-      advice = `Te faltan ${formatPEN(gap)} · prioriza efectivo`;
-      adviceMasked = 'Efectivo insuficiente · prioriza este pago';
+      advice = `Faltan ${formatPEN(gap)} · prioriza saldo`;
+      adviceMasked = 'Saldo insuficiente';
     }
 
     return {
@@ -609,6 +656,8 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
   const urgentItems = items.filter((i) => i.daysUntilDue <= 3);
   const urgentTotal = +urgentItems.reduce((s, i) => s + i.amount, 0).toFixed(2);
   const shortfallItems = items.filter((i) => i.actionCode === 'shortfall');
+  const nextPayAmountSuffix =
+    nextPayday && nextPayday.amount > 0 ? ` (${formatPEN(nextPayday.amount)})` : '';
 
   let tone = 'ok';
   let headline = '';
@@ -618,14 +667,14 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
 
   if (items.length === 0) {
     tone = 'ok';
-    headline = 'Todo al día: sin pagos pendientes';
+    headline = 'Todo al día';
     headlineMasked = headline;
     subtext = nextPayday
-      ? `Tienes ${formatPEN(cashAvailable)} disponibles · próximo cobro día ${nextPayday.day}.`
-      : `Tienes ${formatPEN(cashAvailable)} disponibles en tus cuentas.`;
+      ? `${formatPEN(cashAvailable)} libres · cobro día ${nextPayday.day}.`
+      : `Sin pagos pendientes · ${formatPEN(cashAvailable)} libres.`;
     subtextMasked = nextPayday
-      ? `Próximo cobro configurado: día ${nextPayday.day}.`
-      : 'Tus cuentas están al día.';
+      ? `Sin pendientes · cobro día ${nextPayday.day}.`
+      : 'Sin pagos pendientes.';
   } else if (shortfallItems.length > 0) {
     const first = shortfallItems[0];
     const gapTotal = Math.max(0, +(totalDue - cashAvailable).toFixed(2));
@@ -633,49 +682,49 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
     headline = `Prioriza ${first.name} (${first.dueTag.toLowerCase()})`;
     headlineMasked = headline;
     subtext = nextPayday
-      ? `Te faltan ${formatPEN(gapTotal)} para cubrir todo · próximo cobro día ${nextPayday.day} (${formatPEN(nextPayday.amount)}).`
-      : `Te faltan ${formatPEN(gapTotal)} para cubrir todo · configura tus días de cobro.`;
+      ? `Faltan ${formatPEN(gapTotal)} · cobro día ${nextPayday.day}${nextPayAmountSuffix}.`
+      : `Faltan ${formatPEN(gapTotal)} · agrega tus días de cobro.`;
     subtextMasked = nextPayday
-      ? `Efectivo ajustado · próximo cobro día ${nextPayday.day}.`
-      : 'Efectivo ajustado · configura tus días de cobro.';
+      ? `Saldo ajustado · cobro día ${nextPayday.day}.`
+      : 'Saldo ajustado · agrega tus cobros.';
   } else if (urgentItems.length > 0) {
     const first = urgentItems[0];
     const hasImmediate = urgentItems.some((i) => i.daysUntilDue <= 0);
     tone = hasImmediate ? 'danger' : 'warn';
     headline =
       urgentItems.length === 1
-        ? `Hoy enfócate en ${first.name} (${formatPEN(first.amount)})`
-        : `Tienes ${urgentItems.length} pagos urgentes por ${formatPEN(urgentTotal)}`;
+        ? `Paga ${first.name} (${formatPEN(first.amount)})`
+        : `${urgentItems.length} pagos urgentes (${formatPEN(urgentTotal)})`;
     headlineMasked =
       urgentItems.length === 1
-        ? `Hoy enfócate en ${first.name}`
-        : `Tienes ${urgentItems.length} pagos urgentes próximos`;
+        ? `Paga ${first.name}`
+        : `${urgentItems.length} pagos urgentes`;
     subtext =
       balanceAfterDue >= 0
-        ? `Tu efectivo cubre todo y te sobran ${formatPEN(balanceAfterDue)}.`
-        : `Tu efectivo cubre lo urgente${nextPayday ? ` · el resto va con tu cobro del día ${nextPayday.day}` : ''}.`;
+        ? `Te sobran ${formatPEN(balanceAfterDue)} tras pagar todo.`
+        : `Cubres lo urgente${nextPayday ? ` · resto día ${nextPayday.day}` : ''}.`;
     subtextMasked =
       balanceAfterDue >= 0
-        ? 'Tu efectivo cubre todos los pagos pendientes.'
-        : `Lo urgente está cubierto${nextPayday ? ` · resto con tu cobro del día ${nextPayday.day}` : ''}.`;
+        ? 'Tu saldo cubre todos los pagos.'
+        : `Urgente cubierto${nextPayday ? ` · resto día ${nextPayday.day}` : ''}.`;
   } else if (balanceAfterDue < 0) {
     const first = items[0];
     tone = 'warn';
     headline = nextPayday
-      ? `Reserva efectivo · próximo cobro el día ${nextPayday.day}`
-      : `Planifica: faltan ${formatPEN(Math.abs(balanceAfterDue))} para cubrir todo`;
+      ? `Reserva saldo · cobro día ${nextPayday.day}`
+      : `Faltan ${formatPEN(Math.abs(balanceAfterDue))} para cubrir todo`;
     headlineMasked = nextPayday
-      ? `Reserva efectivo · próximo cobro el día ${nextPayday.day}`
-      : 'Planifica tus próximos pagos del mes';
-    subtext = `Siguiente vencimiento: ${first.name} (${first.dueTag.toLowerCase()}) por ${formatPEN(first.amount)}.`;
-    subtextMasked = `Siguiente vencimiento: ${first.name} (${first.dueTag.toLowerCase()}).`;
+      ? `Reserva saldo · cobro día ${nextPayday.day}`
+      : 'Planifica tus próximos pagos';
+    subtext = `Siguiente: ${first.name} (${first.dueTag.toLowerCase()}) · ${formatPEN(first.amount)}.`;
+    subtextMasked = `Siguiente: ${first.name} (${first.dueTag.toLowerCase()}).`;
   } else {
     const first = items[0];
     tone = 'ok';
-    headline = `Cubierto al 100% · siguiente pago: ${first.name}`;
+    headline = `Todo cubierto · sigue ${first.name}`;
     headlineMasked = headline;
-    subtext = `Tras pagar todo te quedan ${formatPEN(balanceAfterDue)} libres${nextPayday ? ` · próximo cobro día ${nextPayday.day}` : ''}.`;
-    subtextMasked = `Todos tus pagos están cubiertos${nextPayday ? ` · próximo cobro día ${nextPayday.day}` : ''}.`;
+    subtext = `Te quedan ${formatPEN(balanceAfterDue)} libres${nextPayday ? ` · cobro día ${nextPayday.day}` : ''}.`;
+    subtextMasked = `Pagos cubiertos${nextPayday ? ` · cobro día ${nextPayday.day}` : ''}.`;
   }
 
   return {
@@ -686,12 +735,207 @@ export function getPaymentRadar(state, referenceDate = new Date()) {
     urgentCount: urgentItems.length,
     nextPayday,
     hasPaydays: upcomingPaydays.length > 0,
+    referenceDateISO: formatISODate(today),
     tone,
     headline,
     headlineMasked,
     subtext,
     subtextMasked
   };
+}
+
+// ---------- RADAR ALERTS (48H LOCAL NOTIFICATIONS + RFC 5545 .ICS) ----------
+
+export function setRadarAlertsEnabled(state, enabled, username = 'pcavero') {
+  if (!state.radarAlerts || typeof state.radarAlerts !== 'object') {
+    state.radarAlerts = createDefaultRadarAlerts();
+  }
+  state.radarAlerts.enabled = !!enabled;
+  saveState(state, username);
+  return state.radarAlerts;
+}
+
+export function getDueRadarAlerts(state, { referenceDate = new Date(), force = false } = {}) {
+  const alertsCfg = state.radarAlerts || createDefaultRadarAlerts();
+  const leadHours = Math.max(1, Number(alertsCfg.leadHours) || 48);
+  const leadDays = Math.ceil(leadHours / 24);
+  const notifiedMap = alertsCfg.notifiedMap || {};
+  const radar = getPaymentRadar(state, referenceDate);
+  const hide = !!state.hideBalance;
+
+  return radar.items
+    .filter((item) => item.hasDueDay !== false && item.daysUntilDue <= leadDays)
+    .map((item) => {
+      const alertKey = `${item.kind}:${item.id}:${item.dueDateISO}`;
+      const alreadyNotified = Boolean(notifiedMap[alertKey]);
+      const amtText = hide ? '' : ` · ${formatPEN(item.amount)}`;
+      let timing = `Vence en ${item.daysUntilDue} días`;
+      if (item.daysUntilDue < 0) timing = `Vencido hace ${Math.abs(item.daysUntilDue)}d`;
+      else if (item.daysUntilDue === 0) timing = 'Vence hoy';
+      else if (item.daysUntilDue === 1) timing = 'Vence mañana';
+      else if (item.daysUntilDue === 2) timing = 'Vence en 48h';
+
+      return {
+        alertKey,
+        alreadyNotified,
+        item,
+        title: `${item.name}${amtText}`,
+        body: `${timing} · ${hide ? item.adviceMasked : item.advice}`
+      };
+    })
+    .filter((entry) => force || !entry.alreadyNotified);
+}
+
+export function markRadarAlertsNotified(state, alertKeys, username = 'pcavero', now = new Date()) {
+  if (!state.radarAlerts || typeof state.radarAlerts !== 'object') {
+    state.radarAlerts = createDefaultRadarAlerts();
+  }
+  const map = { ...(state.radarAlerts.notifiedMap || {}) };
+  const nowIso = now.toISOString();
+  const cutoffMs = now.getTime() - 45 * 86400000;
+
+  // Prune entries older than 45 days to keep localStorage lean
+  for (const [k, ts] of Object.entries(map)) {
+    const parsed = Date.parse(ts);
+    if (!Number.isFinite(parsed) || parsed < cutoffMs) {
+      delete map[k];
+    }
+  }
+  (Array.isArray(alertKeys) ? alertKeys : []).forEach((k) => {
+    if (k) map[k] = nowIso;
+  });
+
+  state.radarAlerts.notifiedMap = map;
+  saveState(state, username);
+  return map;
+}
+
+function escapeICS(text) {
+  return String(text ?? '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n|\r|\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+function foldICSLine(line) {
+  const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+  const maxBytes = 75;
+  const str = String(line || '');
+  if (!encoder) {
+    if (str.length <= maxBytes) return str;
+    const chunks = [];
+    for (let i = 0; i < str.length; i += 74) {
+      chunks.push((i === 0 ? '' : ' ') + str.slice(i, i + 74));
+    }
+    return chunks.join('\r\n');
+  }
+  if (encoder.encode(str).length <= maxBytes) return str;
+
+  const out = [];
+  let current = '';
+  let currentBytes = 0;
+  let limit = maxBytes;
+
+  for (const ch of str) {
+    const chBytes = encoder.encode(ch).length;
+    if (currentBytes + chBytes > limit && current.length > 0) {
+      out.push(current);
+      current = ' ' + ch;
+      currentBytes = 1 + chBytes;
+      limit = maxBytes;
+    } else {
+      current += ch;
+      currentBytes += chBytes;
+    }
+  }
+  if (current.length > 0) out.push(current);
+  return out.join('\r\n');
+}
+
+function formatUTCTimestamp(dateObj) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return (
+    `${dateObj.getUTCFullYear()}${pad(dateObj.getUTCMonth() + 1)}${pad(dateObj.getUTCDate())}` +
+    `T${pad(dateObj.getUTCHours())}${pad(dateObj.getUTCMinutes())}${pad(dateObj.getUTCSeconds())}Z`
+  );
+}
+
+export function buildRadarCalendarICS(items, options = {}) {
+  const list = (Array.isArray(items) ? items : []).filter(
+    (item) =>
+      item &&
+      item.hasDueDay !== false &&
+      typeof item.dueDateISO === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(item.dueDateISO)
+  );
+  if (list.length === 0) return null;
+
+  const hide = !!options.hideBalance;
+  const leadHours = Math.max(1, Math.round(Number(options.leadHours) || 48));
+  const now = options.now instanceof Date ? options.now : new Date();
+  const todayStr = formatISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate()));
+  const dtStamp = formatUTCTimestamp(now);
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Mi Wallet//Radar de Pagos//ES',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'X-WR-CALNAME:Mi Wallet · Pagos'
+  ];
+
+  list.forEach((item, idx) => {
+    const isOverdue = typeof item.daysUntilDue === 'number' && item.daysUntilDue < 0;
+    const isTodayDue = typeof item.daysUntilDue === 'number' && item.daysUntilDue === 0;
+    const eventISO = isOverdue ? todayStr : item.dueDateISO;
+    const ymd = eventISO.replace(/-/g, '');
+    const safeId = String(item.id || '').replace(/[^a-zA-Z0-9_-]/g, '') || `item-${idx}`;
+    const uid = `mi-wallet-${item.kind || 'pay'}-${safeId}-${item.dueDateISO}@miwallet.local`;
+    const amtPart = !hide && Number(item.amount) > 0 ? ` (${formatPEN(item.amount)})` : '';
+    const summary = isOverdue
+      ? `Pagar hoy: ${item.name}${amtPart}`
+      : `Pago ${item.name}${amtPart}`;
+    const adviceLine = hide ? item.adviceMasked || '' : item.advice || '';
+    const descParts = [
+      item.kind === 'credit' ? 'Tarjeta de crédito' : 'Suscripción',
+      isOverdue ? `Venció el ${item.dueDateISO}` : `Vence el ${item.dueDateISO}`,
+      adviceLine
+    ].filter(Boolean);
+    const description = descParts.join(' · ');
+
+    lines.push('BEGIN:VEVENT');
+    lines.push(`UID:${uid}`);
+    lines.push(`DTSTAMP:${dtStamp}`);
+    lines.push(`DTSTART:${ymd}T090000`);
+    lines.push(`DTEND:${ymd}T093000`);
+    lines.push(`SUMMARY:${escapeICS(summary)}`);
+    lines.push(`DESCRIPTION:${escapeICS(description)}`);
+    lines.push('STATUS:CONFIRMED');
+
+    // Primary 48h advance alarm (only for future due dates so we never emit an alarm in the past)
+    if (!isOverdue && !isTodayDue) {
+      lines.push('BEGIN:VALARM');
+      lines.push(`TRIGGER:-PT${leadHours}H`);
+      lines.push('ACTION:DISPLAY');
+      lines.push(`DESCRIPTION:${escapeICS(`En ${leadHours}h: ${summary}`)}`);
+      lines.push('END:VALARM');
+    }
+
+    // Same-day morning reminder at 09:00
+    lines.push('BEGIN:VALARM');
+    lines.push('TRIGGER:PT0M');
+    lines.push('ACTION:DISPLAY');
+    lines.push(`DESCRIPTION:${escapeICS(`${isOverdue ? 'Pago vencido' : 'Hoy vence'}: ${summary}`)}`);
+    lines.push('END:VALARM');
+
+    lines.push('END:VEVENT');
+  });
+
+  lines.push('END:VCALENDAR');
+  return lines.map(foldICSLine).join('\r\n') + '\r\n';
 }
 
 export function getMetrics(state) {
@@ -794,22 +1038,22 @@ export function getCfoBriefing(state) {
     const names = liquidateCards.map((c) => c.name.replace('Tarjeta ', '')).slice(0, 3).join(', ');
     return {
       level: 'danger',
-      title: `PRIORIDAD: Liquidar ${names}`,
-      detail: `Tienes ${formatPEN(m.mainLiquid)} en liquidez. Cubre ${formatPEN(m.urgentDecDebt)} próximos a vencer y solicita Constancia de No Adeudo.`
+      title: `Prioridad: cierra ${names}`,
+      detail: `Tienes ${formatPEN(m.mainLiquid)} libres. Cubre ${formatPEN(m.urgentDecDebt)} próximos a vencer.`
     };
   }
   if (liquidateCards.length > 0) {
     const rem = liquidateCards.reduce((s, c) => s + c.balance + (c.usdDebt || 0) * rate, 0);
     return {
       level: 'warn',
-      title: 'FASE 2: Proteger Caja y Liquidar Pendientes',
-      detail: `Tope diario seguro: ${formatPEN(m.dailySafeCap)}/día. Pendiente en tarjetas por cancelar: ${formatPEN(rem)}.`
+      title: 'Protege tu caja',
+      detail: `Tope diario: ${formatPEN(m.dailySafeCap)}/día · Por cerrar: ${formatPEN(rem)}.`
     };
   }
   return {
     level: 'accent',
-    title: 'TESORERÍA SANEADA: Crecimiento & Emergencia',
-    detail: `Deudas de liquidación en cero. Mantén tu tarjeta activa bajo ${formatPEN(m.ioMaxAllowed)} (30%) y acelera tu Fondo de Emergencia.`
+    title: 'Finanzas al día',
+    detail: `Sin deudas por cerrar. Mantén tu tarjeta bajo ${formatPEN(m.ioMaxAllowed)} (30%).`
   };
 }
 
@@ -933,26 +1177,26 @@ export function evaluatePurchase(state, itemName, amount) {
 
   if (amount <= 0 || Number.isNaN(amount)) return null;
 
-  let verdict = 'APROBADO';
+  let verdict = 'Sí puedes';
   let cssClass = 'approved';
   let reason = '';
 
   if (remainingAfterUrgent < 120) {
-    verdict = 'RECHAZADO';
+    verdict = 'Mejor no';
     cssClass = 'rejected';
-    reason = `Afecta tu efectivo disponible después de pagos próximos y dinero reservado (${formatPEN(m.fixedReserve)}). Te quedaría solo ${formatPEN(Math.max(0, remainingAfterUrgent))} libre.`;
+    reason = `Solo quedarían ${formatPEN(Math.max(0, remainingAfterUrgent))} libres tras pagos y reserva.`;
   } else if (activeLiquidationDebt > 0 && amount > m.dailySafeCap * 1.5) {
-    verdict = 'ESPERAR 48 HORAS';
+    verdict = 'Espera 48h';
     cssClass = 'defer';
-    reason = `Aún tienes ${formatPEN(activeLiquidationDebt)} en tarjetas por cerrar. Este gasto supera 1.5x tu límite diario (${formatPEN(m.dailySafeCap)}/día). Espera 48h antes de decidir.`;
+    reason = `Supera tu tope (${formatPEN(m.dailySafeCap)}/día) y tienes ${formatPEN(activeLiquidationDebt)} por cerrar.`;
   } else {
-    verdict = 'APROBADO';
+    verdict = 'Sí puedes';
     cssClass = 'approved';
-    reason = `No afecta tus pagos ni tu dinero reservado. Te quedan ${formatPEN(remainingAfterUrgent)} libres.`;
+    reason = `Quedan ${formatPEN(remainingAfterUrgent)} libres sin afectar tus pagos.`;
   }
 
   return {
-    itemName: itemName || 'Compra consultada',
+    itemName: itemName || 'Gasto',
     amount,
     mozoDays,
     verdict,
@@ -965,7 +1209,7 @@ export function evaluatePurchase(state, itemName, amount) {
 export async function syncWithGist(state, direction = 'push', username = 'pcavero') {
   const { token, gistId } = state.syncConfig || {};
   if (!token) {
-    throw new Error('Falta tu GitHub Personal Access Token (con permiso gist).');
+    throw new Error('Falta tu token de GitHub.');
   }
 
   const headers = {
@@ -977,15 +1221,15 @@ export async function syncWithGist(state, direction = 'push', username = 'pcaver
   const fileName = username === 'pcavero' ? 'cfo-tesoreria-data.json' : `cfo-vault-${username}.json`;
 
   if (direction === 'pull') {
-    if (!gistId) throw new Error('Ingresa un Gist ID para descargar tus datos.');
+    if (!gistId) throw new Error('Ingresa un ID de respaldo.');
     const res = await fetch(`https://api.github.com/gists/${gistId.trim()}`, { headers });
-    if (!res.ok) throw new Error(`Error GitHub (${res.status}): verifica tu Token y Gist ID.`);
+    if (!res.ok) throw new Error(`Error GitHub (${res.status}). Revisa token e ID.`);
     const data = await res.json();
     if (data.files?.['cfo-plasma-users.json']?.content) {
       localStorage.setItem('cfo_plasma_users_v1', data.files['cfo-plasma-users.json'].content);
     }
     const file = data.files?.[fileName] || data.files?.['cfo-tesoreria-data.json'];
-    if (!file || !file.content) throw new Error(`El Gist no contiene datos para @${username}.`);
+    if (!file || !file.content) throw new Error(`Sin respaldo para @${username}.`);
     const remoteState = JSON.parse(file.content);
     remoteState.syncConfig = { token: token.trim(), gistId: gistId.trim(), lastSync: new Date().toISOString() };
     saveState(remoteState, username);
@@ -1004,7 +1248,7 @@ export async function syncWithGist(state, direction = 'push', username = 'pcaver
   }
 
   const body = JSON.stringify({
-    description: 'CFO Personal - Plasma Multi-User Sync Vault',
+    description: 'Mi Wallet · Respaldo',
     public: false,
     files: filesPayload
   });
@@ -1015,7 +1259,7 @@ export async function syncWithGist(state, direction = 'push', username = 'pcaver
   const method = gistId ? 'PATCH' : 'POST';
 
   const res = await fetch(url, { method, headers, body });
-  if (!res.ok) throw new Error(`Error GitHub (${res.status}): no se pudo sincronizar.`);
+  if (!res.ok) throw new Error(`Error GitHub (${res.status}).`);
   const result = await res.json();
   state.syncConfig.gistId = result.id;
   state.syncConfig.lastSync = new Date().toISOString();
@@ -1040,7 +1284,7 @@ export function upsertSubscription(state, subData, username = 'pcavero') {
       cycle: subData.cycle === 'yearly' ? 'yearly' : 'monthly',
       billingMonth: subData.billingMonth ? Number(subData.billingMonth) : prev.billingMonth || null,
       accountId: subData.accountId || prev.accountId || 'debit-main',
-      category: subData.category || prev.category || 'Servicios / Celular',
+      category: subData.category || prev.category || 'Servicios',
       iconKey: subData.iconKey || prev.iconKey || 'custom',
       color: subData.color || prev.color || '#2563eb',
       active: subData.active !== false
@@ -1055,7 +1299,7 @@ export function upsertSubscription(state, subData, username = 'pcavero') {
       cycle: subData.cycle === 'yearly' ? 'yearly' : 'monthly',
       billingMonth: subData.billingMonth ? Number(subData.billingMonth) : new Date().getMonth() + 1,
       accountId: subData.accountId || 'debit-main',
-      category: subData.category || 'Servicios / Celular',
+      category: subData.category || 'Servicios',
       iconKey: subData.iconKey || 'custom',
       color: subData.color || '#2563eb',
       active: true,
@@ -1109,10 +1353,10 @@ export function toggleSubscriptionPaid(state, subId, monthKey, username = 'pcave
     type: 'expense',
     amount: amountPEN,
     date: dueDateISO,
-    desc: `${sub.name} (Recurrente)`,
+    desc: `${sub.name}`,
     accountId: sub.accountId || 'debit-main',
     targetAccountId: null,
-    category: sub.category || 'Servicios / Celular',
+    category: sub.category || 'Servicios',
     channel: sub.accountId?.startsWith('cc-') ? 'card' : 'transfer'
   };
   sub.paidMonths.push(monthKey);

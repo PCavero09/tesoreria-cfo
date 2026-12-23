@@ -10,7 +10,7 @@ import {
   registerUser,
   toggleUserActive,
   updatePassword
-} from './auth.js?v=18';
+} from './auth.js?v=19';
 
 import {
   BANKS,
@@ -23,32 +23,36 @@ import {
   getWalletStats,
   isOperating,
   parseWalletMessage
-} from './peru.js?v=18';
+} from './peru.js?v=19';
 
 import {
   CATEGORIES,
   USD_RATE_EST,
   applyTransaction,
+  buildRadarCalendarICS,
   createBlankUserState,
   createInitialState,
   deleteTransaction,
   evaluatePurchase,
   formatPEN,
   getCfoBriefing,
+  getDueRadarAlerts,
   getMetrics,
   getMonthlySnapshot,
   getPaymentRadar,
   loadState,
+  markRadarAlertsNotified,
   maskAmount,
   savePaydays,
   saveState,
+  setRadarAlertsEnabled,
   syncWithGist,
   updateTransaction,
   upsertSubscription,
   deleteSubscription,
   toggleSubscriptionPaid,
   getSubscriptionsForMonth
-} from './store.js?v=18';
+} from './store.js?v=19';
 
 let session = null;
 let state = createInitialState();
@@ -88,13 +92,29 @@ function saveFilters() {
   }
 }
 
+function resetFiltersForUserSwitch() {
+  txFilterType = 'all';
+  txAccountFilter = 'all';
+  txChannelFilter = 'all';
+  txSearchQuery = '';
+  radarShowAll = false;
+  saveFilters();
+}
+
+function sanitizeFiltersForState() {
+  if (txAccountFilter !== 'all' && !state.accounts.some((a) => a.id === txAccountFilter)) {
+    txAccountFilter = 'all';
+    saveFilters();
+  }
+}
+
 const VIEW_TITLES = {
   dashboard: 'Mi Wallet',
   transactions: 'Movimientos',
   cards: 'Cuentas',
   subscriptions: 'Suscripciones',
   cfo: 'Asesor',
-  reports: 'Resumen y Ajustes'
+  reports: 'Resumen'
 };
 
 const SVG = {
@@ -114,6 +134,7 @@ const SVG = {
   filter: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>`,
   search: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>`,
   calendar: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>`,
+  bell: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
   check: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
   spinner: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9" opacity="0.22"/><path d="M12 3a9 9 0 0 1 9 9" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.75s" repeatCount="indefinite"/></path></svg>`
 };
@@ -196,11 +217,11 @@ function setAuthMode(mode = 'login') {
   if (errLogin) errLogin.hidden = true;
   if (errReg) errReg.hidden = true;
 
-  if (heading) heading.textContent = isReg ? 'Crea tu cuenta' : 'Mi Wallet';
+  if (heading) heading.textContent = isReg ? 'Crear cuenta' : 'Mi Wallet';
   if (sub) {
     sub.textContent = isReg
-      ? 'Empieza a controlar tu dinero en segundos'
-      : 'Tu dinero claro, en un solo lugar';
+      ? 'Empieza en segundos'
+      : 'Tu dinero, siempre claro';
   }
 
   document.querySelectorAll('#authModeTabs [data-auth-mode]').forEach((btn) => {
@@ -340,8 +361,137 @@ function updateUserIdentityUI() {
   if (topAvatar) topAvatar.textContent = initial;
   if (topUser) topUser.textContent = `@${session.username}`;
   if (sideUser) {
-    sideUser.textContent = `@${session.username} · ${session.role === 'admin' ? 'CEO / Admin' : 'Usuario'}`;
+    sideUser.textContent = `@${session.username} · ${session.role === 'admin' ? 'Admin' : 'Usuario'}`;
   }
+}
+
+function getNotificationStatus() {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+}
+
+async function dispatchLocalNotification(title, body, tag) {
+  if (getNotificationStatus() !== 'granted') return false;
+  const opts = {
+    body,
+    icon: './icon.svg',
+    badge: './icon.svg',
+    tag: tag || 'mi-wallet-radar',
+    renotify: false
+  };
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.active && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, opts);
+        return true;
+      }
+    }
+  } catch {
+    // Fallback to Notification constructor below
+  }
+  try {
+    const n = new Notification(title, opts);
+    n.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // ignore
+      }
+      switchView('cards');
+      n.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function checkAndNotifyRadarAlerts({ force = false, silent = true } = {}) {
+  if (!session || !state?.radarAlerts?.enabled) return 0;
+  if (getNotificationStatus() !== 'granted') return 0;
+  const due = getDueRadarAlerts(state, { force });
+  if (due.length === 0) {
+    if (!silent) showToast('Sin pagos en las próximas 48h');
+    return 0;
+  }
+
+  const sentKeys = [];
+  if (due.length <= 3) {
+    for (const entry of due) {
+      const ok = await dispatchLocalNotification(entry.title, entry.body, entry.alertKey);
+      if (ok) sentKeys.push(entry.alertKey);
+    }
+  } else {
+    const names = due.slice(0, 2).map((d) => d.item.name).join(', ');
+    const title = `${due.length} pagos próximos`;
+    const body = `${names} y ${due.length - 2} más vencen en ≤ 48h.`;
+    const ok = await dispatchLocalNotification(title, body, `radar-batch-${todayISO()}`);
+    if (ok) sentKeys.push(...due.map((d) => d.alertKey));
+  }
+
+  if (sentKeys.length > 0) {
+    markRadarAlertsNotified(state, sentKeys, activeUser());
+  }
+  return sentKeys.length;
+}
+
+async function handleToggleRadarAlerts() {
+  const status = getNotificationStatus();
+  if (status === 'unsupported') {
+    showToast('Sin soporte aquí · usa Calendario .ics');
+    return;
+  }
+  if (status === 'denied') {
+    showToast('Bloqueado en navegador · usa Calendario .ics');
+    return;
+  }
+  if (state.radarAlerts?.enabled && status === 'granted') {
+    setRadarAlertsEnabled(state, false, activeUser());
+    haptic();
+    showToast('Avisos desactivados');
+    render();
+    return;
+  }
+
+  let perm = status;
+  if (perm === 'default') {
+    try {
+      perm = await Notification.requestPermission();
+    } catch {
+      perm = 'denied';
+    }
+  }
+  if (perm !== 'granted') {
+    setRadarAlertsEnabled(state, false, activeUser());
+    showToast('Permiso denegado · usa Calendario .ics');
+    render();
+    return;
+  }
+
+  setRadarAlertsEnabled(state, true, activeUser());
+  haptic(12);
+  const sent = await checkAndNotifyRadarAlerts({ force: true, silent: true });
+  showToast(
+    sent > 0
+      ? `Avisos activos · ${sent === 1 ? '1 enviado' : `${sent} enviados`}`
+      : 'Avisos 48h activados'
+  );
+  render();
+}
+
+function exportRadarICS(items, filename = 'mi-wallet-pagos.ics') {
+  const ics = buildRadarCalendarICS(items, {
+    hideBalance: !!state.hideBalance,
+    leadHours: state.radarAlerts?.leadHours || 48
+  });
+  if (!ics) {
+    showToast('Sin vencimientos para exportar');
+    return;
+  }
+  downloadFile(filename, ics, 'text/calendar;charset=utf-8');
+  haptic(12);
+  showToast('Calendario .ics listo (aviso 48h)');
 }
 
 async function bootApp() {
@@ -357,10 +507,18 @@ async function bootApp() {
         role: valid.role
       };
       state = loadState(session.username, valid);
+      sanitizeFiltersForState();
       authScreen.hidden = true;
       appShell.hidden = false;
       updateUserIdentityUI();
+      if (window.location.hash === '#radar') {
+        currentView = 'cards';
+        document.querySelectorAll('.nav-item, .bottom-item').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.view === 'cards');
+        });
+      }
       render();
+      checkAndNotifyRadarAlerts({ silent: true });
       return;
     }
   }
@@ -382,7 +540,7 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
 
   if (errEl) errEl.hidden = true;
   submitBtn.disabled = true;
-  submitBtn.innerHTML = `${SVG.spinner} <span>Verificando...</span>`;
+  submitBtn.innerHTML = `${SVG.spinner} <span>Entrando...</span>`;
 
   const res = await loginUser(uInput, sInput, remember);
   submitBtn.disabled = false;
@@ -390,7 +548,7 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
     submitBtn.classList.remove('plasma-error');
     void submitBtn.offsetWidth;
     submitBtn.classList.add('plasma-error');
-    submitBtn.textContent = 'Iniciar sesión';
+    submitBtn.textContent = 'Entrar';
     if (errEl) {
       errEl.textContent = res.error;
       errEl.hidden = false;
@@ -399,16 +557,18 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
     return;
   }
 
-  submitBtn.textContent = 'Iniciar sesión';
+  submitBtn.textContent = 'Entrar';
   document.getElementById('authSecret').value = '';
   session = res.user;
   const userObj = getUsers().find((x) => x.username === session.username);
   state = loadState(session.username, userObj);
+  resetFiltersForUserSwitch();
   authScreen.hidden = true;
   appShell.hidden = false;
   updateUserIdentityUI();
-  showToast(`Bienvenido, ${session.displayName}`);
+  showToast(`Hola, ${session.displayName}`);
   render();
+  checkAndNotifyRadarAlerts({ silent: true });
 });
 
 document.getElementById('registerForm')?.addEventListener('submit', async (e) => {
@@ -424,7 +584,7 @@ document.getElementById('registerForm')?.addEventListener('submit', async (e) =>
   if (errEl) errEl.hidden = true;
   if (secret !== secretConfirm) {
     if (errEl) {
-      errEl.textContent = 'Las contraseñas no coinciden.';
+      errEl.textContent = 'Las claves no coinciden.';
       errEl.hidden = false;
     }
     document.getElementById('regSecretConfirm').focus();
@@ -432,12 +592,12 @@ document.getElementById('registerForm')?.addEventListener('submit', async (e) =>
   }
 
   submitBtn.disabled = true;
-  submitBtn.innerHTML = `${SVG.spinner} <span>Creando cuenta...</span>`;
+  submitBtn.innerHTML = `${SVG.spinner} <span>Creando...</span>`;
 
   const res = await registerUser({ username, displayName, secret, initialBalance, remember: true });
   submitBtn.disabled = false;
   if (!res.ok) {
-    submitBtn.textContent = 'Crear cuenta y entrar';
+    submitBtn.textContent = 'Crear cuenta';
     if (errEl) {
       errEl.textContent = res.error;
       errEl.hidden = false;
@@ -445,15 +605,16 @@ document.getElementById('registerForm')?.addEventListener('submit', async (e) =>
     return;
   }
 
-  submitBtn.textContent = 'Crear cuenta y entrar';
+  submitBtn.textContent = 'Crear cuenta';
   e.target.reset();
   session = res.user;
   state = loadState(session.username, res.userObj);
+  resetFiltersForUserSwitch();
   authScreen.hidden = true;
   appShell.hidden = false;
   setAuthMode('login');
   updateUserIdentityUI();
-  showToast(`Cuenta creada · Bienvenido, ${session.displayName}`);
+  showToast(`Bienvenido, ${session.displayName}`);
   render();
 });
 
@@ -479,18 +640,18 @@ function renderUsersModalContent() {
           ${(session.displayName || session.username).charAt(0).toUpperCase()}
         </div>
         <div>
-          <div class="tx-desc">${esc(session.displayName)} <span class="badge ${isAdmin ? 'badge-primary' : 'badge-neutral'}">${isAdmin ? 'Admin' : 'User'}</span></div>
-          <div class="tx-sub">@${esc(session.username)} · Cuenta personal</div>
+          <div class="tx-desc">${esc(session.displayName)} <span class="badge ${isAdmin ? 'badge-primary' : 'badge-neutral'}">${isAdmin ? 'Admin' : 'Usuario'}</span></div>
+          <div class="tx-sub">@${esc(session.username)} · Local</div>
         </div>
       </div>
-      <button type="button" class="btn btn-sm btn-danger" id="lockSessionBtn">Bloquear</button>
+      <button type="button" class="btn btn-sm btn-danger" id="lockSessionBtn">Salir</button>
     </div>
 
     <form id="changePassForm" class="card" style="padding:14px">
-      <div style="font-size:0.84rem;font-weight:700;margin-bottom:8px">Cambiar mi clave o PIN</div>
+      <div style="font-size:0.84rem;font-weight:700;margin-bottom:8px">Cambiar clave</div>
       <div style="display:flex;gap:8px">
         <input type="password" id="newOwnPass" required minlength="4" placeholder="Nueva clave (mín. 4)" style="flex:1;min-height:40px;background:var(--surface-strong);border:1px solid var(--border);border-radius:12px;padding:8px 12px;color:var(--text)" />
-        <button type="submit" class="btn btn-sm btn-ink">Actualizar</button>
+        <button type="submit" class="btn btn-sm btn-ink">Guardar</button>
       </div>
     </form>
 
@@ -499,40 +660,40 @@ function renderUsersModalContent() {
         ? `
       <form id="createUserForm" class="card form-stack" style="padding:14px">
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <span style="font-size:0.88rem;font-weight:700">Crear Nuevo Usuario</span>
-          <span class="badge badge-accent">Panel CEO</span>
+          <span style="font-size:0.88rem;font-weight:700">Nuevo usuario</span>
+          <span class="badge badge-accent">Admin</span>
         </div>
         <div class="form-row">
           <label class="field">
-            <span>Usuario (@handle)</span>
-            <input type="text" id="newUsername" required placeholder="ej. socio1" autocapitalize="none" />
+            <span>Usuario</span>
+            <input type="text" id="newUsername" required placeholder="ej. ana" autocapitalize="none" />
           </label>
           <label class="field">
-            <span>Nombre visible</span>
-            <input type="text" id="newDisplayName" required placeholder="Ej. Andrea" />
+            <span>Nombre</span>
+            <input type="text" id="newDisplayName" required placeholder="Ej. Ana" />
           </label>
         </div>
         <div class="form-row">
           <label class="field">
-            <span>Clave / PIN inicial</span>
+            <span>Clave / PIN</span>
             <input type="password" id="newUserPass" required minlength="4" placeholder="Mín. 4 dígitos" />
           </label>
           <label class="field">
-            <span>Saldo apertura (S/)</span>
+            <span>Saldo inicial (S/)</span>
             <input type="number" step="0.01" min="0" id="newUserBalance" value="0" inputmode="decimal" />
           </label>
         </div>
         <label class="field">
-          <span>Rol en la plataforma</span>
+          <span>Rol</span>
           <select id="newUserRole">
-            <option value="user">Usuario (espacio propio)</option>
-            <option value="admin">Administrador (Puede crear usuarios)</option>
+            <option value="user">Usuario</option>
+            <option value="admin">Admin</option>
           </select>
         </label>
-        <button type="submit" class="btn btn-ink btn-sm btn-full">+ Crear usuario</button>
+        <button type="submit" class="btn btn-ink btn-sm btn-full">+ Crear</button>
       </form>
 
-      <div style="font-size:0.84rem;font-weight:700;margin-top:4px">Directorio de Usuarios (${users.length})</div>
+      <div style="font-size:0.84rem;font-weight:700;margin-top:4px">Usuarios (${users.length})</div>
       <div class="list-stack">
         ${users
           .map(
@@ -540,20 +701,20 @@ function renderUsersModalContent() {
           <div class="tx-row">
             <div>
               <div class="tx-desc">
-                ${u.displayName} <span class="mono" style="font-weight:500;color:var(--text-muted)">@${u.username}</span>
+                ${esc(u.displayName)} <span class="mono" style="font-weight:500;color:var(--text-muted)">@${esc(u.username)}</span>
               </div>
               <div class="tx-sub">
-                ${u.role === 'admin' ? 'Administrador' : 'Usuario'} · ${u.active === false ? 'Congelado' : 'Activo'}
+                ${u.role === 'admin' ? 'Admin' : 'Usuario'} · ${u.active === false ? 'Bloqueado' : 'Activo'}
               </div>
             </div>
             <div style="display:flex;gap:6px">
               ${
                 u.username !== session.username
                   ? `
-                    <button type="button" class="btn btn-sm btn-ghost" data-toggle-user="${u.username}">
-                      ${u.active === false ? 'Activar' : 'Congelar'}
+                    <button type="button" class="btn btn-sm btn-ghost" data-toggle-user="${esc(u.username)}">
+                      ${u.active === false ? 'Activar' : 'Bloquear'}
                     </button>
-                    <button type="button" class="tx-del" data-remove-user="${u.username}" aria-label="Eliminar usuario">
+                    <button type="button" class="tx-del" data-remove-user="${esc(u.username)}" aria-label="Eliminar">
                       ${SVG.trash}
                     </button>
                   `
@@ -572,6 +733,7 @@ function renderUsersModalContent() {
 
   document.getElementById('lockSessionBtn').onclick = () => {
     document.getElementById('usersModal').hidden = true;
+    resetFiltersForUserSwitch();
     logoutUser();
     bootApp();
   };
@@ -582,7 +744,7 @@ function renderUsersModalContent() {
       const val = document.getElementById('newOwnPass').value;
       await updatePassword(session.username, val);
       document.getElementById('newOwnPass').value = '';
-      showToast('Clave actualizada con SHA-256');
+      showToast('Clave actualizada');
     } catch (err) {
       alert(err.message);
     }
@@ -786,45 +948,6 @@ function renderCashFlowChart(m) {
   `;
 }
 
-function render14DayBars() {
-  const days = [];
-  const base = new Date();
-  for (let i = 13; i >= 0; i--) {
-    const d = new Date(base);
-    d.setDate(base.getDate() - i);
-    const offset = d.getTimezoneOffset() * 60000;
-    const iso = new Date(d.getTime() - offset).toISOString().slice(0, 10);
-    const inc = state.transactions
-      .filter((t) => t.date === iso && t.type === 'income')
-      .reduce((s, t) => s + t.amount, 0);
-    const out = state.transactions
-      .filter((t) => t.date === iso && (t.type === 'expense' || t.type === 'payment'))
-      .reduce((s, t) => s + t.amount, 0);
-    days.push({ iso, label: iso.slice(8, 10), inc, out });
-  }
-  const max = Math.max(...days.map((d) => Math.max(d.inc, d.out)), 100);
-  const w = 560;
-  const h = 92;
-  const colW = w / days.length;
-
-  return `
-    <svg viewBox="0 0 ${w} ${h}" class="svg-chart" role="img" aria-label="Actividad 14 días">
-      ${days
-        .map((d, idx) => {
-          const x = idx * colW + 8;
-          const incH = Math.max(d.inc > 0 ? 4 : 0, (d.inc / max) * 58);
-          const outH = Math.max(d.out > 0 ? 4 : 0, (d.out / max) * 58);
-          return `
-            <rect x="${x}" y="${68 - incH}" width="10" height="${incH}" rx="3" fill="var(--accent)" opacity="0.85" data-bar-info="${d.iso} · Ingreso +${formatPEN(d.inc)} · Salida -${formatPEN(d.out)}" style="cursor:pointer" />
-            <rect x="${x + 12}" y="${68 - outH}" width="10" height="${outH}" rx="3" fill="var(--danger)" opacity="0.85" data-bar-info="${d.iso} · Ingreso +${formatPEN(d.inc)} · Salida -${formatPEN(d.out)}" style="cursor:pointer" />
-            <text x="${x + 11}" y="84" text-anchor="middle" fill="var(--text-muted)" font-size="9">${d.label}</text>
-          `;
-        })
-        .join('')}
-    </svg>
-  `;
-}
-
 function render28DayHeatmap(dailyCap) {
   const cells = [];
   const todayStr = todayISO();
@@ -922,7 +1045,7 @@ function renderWalletsCard() {
         <button type="button" class="wallet-row" data-filter-channel="${k}" aria-label="Ver movimientos de ${WALLETS[k].name}">
           <span class="wallet-orb" style="background:${WALLETS[k].color};background:radial-gradient(circle at 30% 28%, color-mix(in srgb, ${WALLETS[k].color} 55%, #fff), ${WALLETS[k].color})">${WALLETS[k].name[0]}</span>
           <span class="wallet-main">
-            <span class="wallet-name">${WALLETS[k].name}<small>${esc(owners.join(' · ') || 'Sin cuenta vinculada')}</small></span>
+            <span class="wallet-name">${WALLETS[k].name}<small>${esc(owners.join(' · ') || 'Sin vincular')}</small></span>
             <span class="wallet-bar">${bar}</span>
             <span class="wallet-nums ${mask}">
               <span class="text-accent">+${formatPEN(s.received)}</span>
@@ -936,13 +1059,13 @@ function renderWalletsCard() {
   return `
     <section class="card">
       <div class="card-header">
-        <h3 class="card-title">Yape & Plin · este mes</h3>
-        <span class="badge badge-neutral">${totalCount} mov.</span>
+        <h3 class="card-title">Yape y Plin</h3>
+        <span class="badge badge-neutral">${totalCount}</span>
       </div>
       <div class="wallets-grid">${rows}</div>
       ${
         totalCount === 0
-          ? `<p class="kpi-sub" style="margin-top:10px">Registra tus Yapes y Plins con el botón Yape · Plin o pega la notificación.</p>`
+          ? `<p class="kpi-sub" style="margin-top:10px">Registra pagos o pega un aviso.</p>`
           : ''
       }
     </section>`;
@@ -990,7 +1113,7 @@ function getTxCategoryVisual(tx) {
     };
   }
   const cat = String(tx.category || '').toLowerCase();
-  if (cat.includes('aliment')) {
+  if (cat.includes('aliment') || cat.includes('comida')) {
     return {
       svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>`,
       bg: 'var(--warn-soft)',
@@ -1032,7 +1155,7 @@ function getTxCategoryVisual(tx) {
       fg: '#7c3aed'
     };
   }
-  if (cat.includes('hormiga')) {
+  if (cat.includes('hormiga') || cat.includes('peque')) {
     return {
       svg: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>`,
       bg: 'var(--warn-soft)',
@@ -1069,10 +1192,10 @@ function renderDashboard() {
     snap.savingsRate >= 20 ? 'badge-accent' : snap.savingsRate >= 0 ? 'badge-primary' : 'badge-danger';
   const vsPrevText =
     snap.vsPrevPct === null ? '—' : `${snap.vsPrevPct > 0 ? '+' : ''}${snap.vsPrevPct}%`;
-  const vsPrevSub = snap.vsPrevPct === null ? 'sin datos' : 'en gastos';
+  const vsPrevSub = snap.vsPrevPct === null ? 'sin datos' : 'gastos';
 
   return `
-    <!-- Balance total Hero Card -->
+    <!-- Balance Hero Card -->
     <section class="patrimonio-card">
       <div class="patrimonio-label">Balance total</div>
       <div class="patrimonio-amount" ${hide ? '' : `data-count-to="${m.netWorth}"`}>${mask(m.netWorth)}</div>
@@ -1082,17 +1205,17 @@ function renderDashboard() {
           <div class="patrimonio-col-val">${mask(m.mainLiquid)}</div>
         </div>
         <div>
-          <div class="patrimonio-col-label">En cuentas</div>
+          <div class="patrimonio-col-label">Cuentas</div>
           <div class="patrimonio-col-val">${mask(m.totalDebit)}</div>
         </div>
         <div>
-          <div class="patrimonio-col-label">Por pagar</div>
+          <div class="patrimonio-col-label">Deudas</div>
           <div class="patrimonio-col-val text-danger">${mask(m.totalDebtPEN)}</div>
         </div>
       </div>
     </section>
 
-    <!-- 4 Action Tiles (Gasto, Ingreso, Transferir, Apuntar) -->
+    <!-- 4 Action Tiles -->
     <section class="quick-actions-grid">
       <button class="qa-tile" id="qaAddExpense">
         <span class="action-tile-circle atc-red">${SVG.expense}</span>
@@ -1104,17 +1227,17 @@ function renderDashboard() {
       </button>
       <button class="qa-tile" id="qaMove">
         <span class="action-tile-circle atc-blue">${SVG.swap}</span>
-        <span>Transferir</span>
+        <span>Mover</span>
       </button>
       <button class="qa-tile" id="qaWallet">
         <span class="action-tile-circle atc-neutral">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
         </span>
-        <span>Apuntar</span>
+        <span>Yape/Plin</span>
       </button>
     </section>
 
-    <!-- Month Switcher (< Diciembre de 2026 >) -->
+    <!-- Month Switcher -->
     <div class="month-switcher">
       <button type="button" class="month-arrow" id="prevMonthBtn" aria-label="Mes anterior">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -1150,23 +1273,23 @@ function renderDashboard() {
     <!-- 3-Column Averages -->
     <section class="avg-3col">
       <div class="avg-box">
-        <div class="avg-label">Gasto diario</div>
+        <div class="avg-label">Diario</div>
         <div class="avg-val">${mask(snap.dailyAvg)}</div>
         <div class="avg-sub">${snap.daysActive} días</div>
       </div>
       <div class="avg-box">
-        <div class="avg-label">Gasto semanal</div>
+        <div class="avg-label">Semanal</div>
         <div class="avg-val">${mask(snap.weeklyAvg)}</div>
         <div class="avg-sub">7 días</div>
       </div>
       <div class="avg-box">
-        <div class="avg-label">vs. mes pasado</div>
+        <div class="avg-label">vs. anterior</div>
         <div class="avg-val">${vsPrevText}</div>
         <div class="avg-sub">${vsPrevSub}</div>
       </div>
     </section>
 
-    <!-- CUENTAS (Scotiabank, Interbank, BCP + Yape/Plin) -->
+    <!-- CUENTAS -->
     <section>
       <div class="section-header">
         <h3 class="section-title" style="font-size:0.8rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted)">Cuentas</h3>
@@ -1174,7 +1297,7 @@ function renderDashboard() {
       </div>
       <div class="account-pills-row">
         ${renderBankPills(hide ? 'balance-masked' : '')}
-        <button class="acc-pill-add" id="pillAddAccount" aria-label="Nueva tarjeta o cuenta">
+        <button class="acc-pill-add" id="pillAddAccount" aria-label="Agregar cuenta">
           ${SVG.plus}
         </button>
       </div>
@@ -1189,8 +1312,8 @@ function renderDashboard() {
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
           </span>
           <div>
-            <div style="font-size:0.9rem;font-weight:700">Suscripciones y pagos</div>
-            <div class="kpi-sub">${(state.subscriptions || []).length} activos · Toca para ver calendario</div>
+            <div style="font-size:0.9rem;font-weight:700">Suscripciones</div>
+            <div class="kpi-sub">${(state.subscriptions || []).length} activas · Ver calendario</div>
           </div>
         </div>
         <span class="mono" style="font-size:0.9rem;font-weight:700">${mask(getSubscriptionsForMonth(state, selectedMonth).remainingPEN)}</span>
@@ -1199,14 +1322,14 @@ function renderDashboard() {
 
     <section class="card">
       ${renderBulletGraph({
-        title: 'Pagos próximos vs. Efectivo',
+        title: 'Pagos vs. efectivo',
         valueLabel: `${mask(m.urgentDecDebt)} / ${mask(m.mainLiquid)}`,
         fillPct: decCoveragePct,
         targetPct: 70,
         safeZonePct: 70,
         color: decCoveragePct > 75 ? 'var(--danger)' : 'var(--primary)',
-        leftLegend: `Tope diario seguro: ${mask(m.dailySafeCap)}/día`,
-        rightLegend: 'Límite prudente 70%'
+        leftLegend: `Tope diario: ${mask(m.dailySafeCap)}`,
+        rightLegend: 'Meta ≤ 70%'
       })}
     </section>
 
@@ -1216,7 +1339,7 @@ function renderDashboard() {
         <button class="pill-link" data-goto="transactions">Ver todos</button>
       </div>
       <div class="list-stack">
-        ${recentTx.length ? recentTx.map(renderTxRow).join('') : `<p class="kpi-sub">Sin movimientos aún. Toca + para empezar.</p>`}
+        ${recentTx.length ? recentTx.map(renderTxRow).join('') : `<p class="kpi-sub">Sin movimientos. Toca + para registrar.</p>`}
       </div>
     </section>
 
@@ -1224,18 +1347,18 @@ function renderDashboard() {
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Vencimientos</h3>
-          <span class="badge badge-danger">Sin mínimos</span>
+          <span class="badge badge-danger">Pagar total</span>
         </div>
         <div class="list-stack">
           ${
             urgentCards.length === 0
-              ? `<p class="kpi-sub">Todas tus tarjetas están en S/ 0.00.</p>`
+              ? `<p class="kpi-sub">Todas tus tarjetas al día.</p>`
               : urgentCards
                   .map((c) => {
                     const totalPEN = c.balance + (c.usdDebt || 0) * (state.usdRate || USD_RATE_EST);
                     const badge =
                       c.strategy === 'liquidate'
-                        ? `<span class="badge badge-danger">Cancelar</span>`
+                        ? `<span class="badge badge-danger">Cerrar</span>`
                         : `<span class="badge badge-primary">Activa</span>`;
                     return `
                       <div class="tx-row">
@@ -1263,8 +1386,8 @@ function renderDashboard() {
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Proyección de Caja</h3>
-          <span class="badge badge-accent">Estimado</span>
+          <h3 class="card-title">Proyección</h3>
+          <span class="badge badge-accent">Estimada</span>
         </div>
         <div class="chart-wrap">
           ${renderCashFlowChart(m)}
@@ -1353,11 +1476,11 @@ function renderGroupedTransactions(list) {
   if (!list.length) {
     return `
       <div class="tx-empty-state">
-        <p class="kpi-sub">${hasAnyFilter ? 'No hay movimientos que coincidan con tus filtros.' : 'Sin movimientos registrados en este mes.'}</p>
+        <p class="kpi-sub">${hasAnyFilter ? 'Sin resultados.' : 'Sin movimientos este mes.'}</p>
         ${
           hasAnyFilter
-            ? `<button type="button" class="btn btn-sm btn-ghost" id="emptyClearFiltersBtn">Limpiar filtros</button>`
-            : `<button type="button" class="btn btn-sm btn-ink" id="emptyAddTxBtn">+ Registrar movimiento</button>`
+            ? `<button type="button" class="btn btn-sm btn-ghost" id="emptyClearFiltersBtn">Limpiar</button>`
+            : `<button type="button" class="btn btn-sm btn-ink" id="emptyAddTxBtn">+ Nuevo</button>`
         }
       </div>
     `;
@@ -1396,8 +1519,8 @@ function renderActiveFilterSummary() {
   const typeNames = {
     income: 'Ingresos',
     expense: 'Gastos',
-    payment: 'Pago tarjeta',
-    transfer: 'Entre cuentas'
+    payment: 'Tarjetas',
+    transfer: 'Mover'
   };
   if (txFilterType !== 'all') tags.push(typeNames[txFilterType] || txFilterType);
   if (txAccountFilter !== 'all') {
@@ -1419,6 +1542,7 @@ function renderActiveFilterSummary() {
 }
 
 function renderTransactions() {
+  sanitizeFiltersForState();
   const hide = !!state.hideBalance;
   const mask = (v) => maskAmount(formatPEN(v), hide);
   const snap = getMonthlySnapshot(state, selectedMonth);
@@ -1454,9 +1578,9 @@ function renderTransactions() {
     <section class="tx-toolbar">
       <div class="tx-search-wrap">
         <span class="tx-search-icon" aria-hidden="true">${SVG.search}</span>
-        <input type="search" id="txSearch" value="${esc(txSearchQuery)}" placeholder="Buscar concepto, persona..." aria-label="Buscar movimientos" />
+        <input type="search" id="txSearch" value="${esc(txSearchQuery)}" placeholder="Buscar..." aria-label="Buscar" />
       </div>
-      <button type="button" class="tx-filter-btn ${activeFilterCount > 0 ? 'has-active' : ''}" id="openTxFiltersBtn" aria-label="Abrir filtros">
+      <button type="button" class="tx-filter-btn ${activeFilterCount > 0 ? 'has-active' : ''}" id="openTxFiltersBtn" aria-label="Filtros">
         ${SVG.filter}
         <span>Filtros</span>
         ${activeFilterCount > 0 ? `<span class="filter-count-pill">${activeFilterCount}</span>` : ''}
@@ -1467,8 +1591,8 @@ function renderTransactions() {
 
     <section>
       <div class="section-header" style="margin-bottom:6px">
-        <h3 class="section-title" id="txCountLabel">Historial (${list.length})</h3>
-        <span class="kpi-sub">Toca una fila para editar</span>
+        <h3 class="section-title" id="txCountLabel">Movimientos (${list.length})</h3>
+        <span class="kpi-sub">Toca para editar</span>
       </div>
       <div class="list-stack" id="txFullList">
         ${renderGroupedTransactions(list)}
@@ -1497,27 +1621,56 @@ function renderPaymentRadar(radar, hide) {
   const hasMore = radar.items.length > 4;
   const surplus = radar.balanceAfterDue >= 0;
 
+  const notifStatus = getNotificationStatus();
+  const alertsActive = Boolean(state.radarAlerts?.enabled && notifStatus === 'granted');
+  const alertBtnClass = alertsActive
+    ? 'is-active'
+    : notifStatus === 'denied'
+    ? 'is-blocked'
+    : '';
+  const alertBtnLabel = alertsActive
+    ? 'Avisos activos'
+    : notifStatus === 'denied'
+    ? 'Bloqueados'
+    : 'Avisos 48h';
+
+  const paydayAmtTag =
+    radar.nextPayday && radar.nextPayday.amount > 0 ? ` (${mask(radar.nextPayday.amount)})` : '';
   const paydayBanner = radar.nextPayday
     ? `<button type="button" class="radar-payday-strip" id="radarConfigPaydays">
          <span class="radar-payday-dot" aria-hidden="true"></span>
-         <span>Próximo cobro: <strong>Día ${radar.nextPayday.day}</strong> · ${esc(radar.nextPayday.label)} (${mask(radar.nextPayday.amount)}) · ${radar.nextPayday.daysUntil === 0 ? 'Hoy' : radar.nextPayday.daysUntil === 1 ? 'Mañana' : `en ${radar.nextPayday.daysUntil} días`}</span>
+         <span>Cobro <strong>día ${radar.nextPayday.day}</strong> · ${esc(radar.nextPayday.label)}${paydayAmtTag} · ${radar.nextPayday.daysUntil === 0 ? 'hoy' : radar.nextPayday.daysUntil === 1 ? 'mañana' : `en ${radar.nextPayday.daysUntil}d`}</span>
        </button>`
     : `<button type="button" class="radar-payday-strip is-empty" id="radarConfigPaydays">
          ${SVG.calendar}
-         <span>Configura tus días de cobro para recomendaciones a medida</span>
+         <span>Agrega tus días de cobro</span>
        </button>`;
+
+  const exportableCount = radar.items.filter((i) => i.hasDueDay !== false).length;
+  const remindBar = `
+    <div class="radar-remind-bar">
+      <button type="button" class="radar-remind-btn ${alertBtnClass}" id="radarAlertToggleBtn" aria-pressed="${alertsActive}">
+        ${alertsActive ? '<span class="radar-remind-dot" aria-hidden="true"></span>' : SVG.bell}
+        <span>${alertBtnLabel}</span>
+      </button>
+      <button type="button" class="radar-remind-btn" id="radarExportIcsBtn" ${exportableCount === 0 ? 'disabled' : ''}>
+        ${SVG.calendar}
+        <span>Calendario .ics</span>
+      </button>
+    </div>
+  `;
 
   const timelineHtml =
     radar.items.length === 0
       ? `<div class="radar-empty">
            <span class="radar-dot lvl-ok"></span>
-           <span>No tienes tarjetas ni suscripciones pendientes por pagar.</span>
+           <span>Sin tarjetas ni pagos pendientes.</span>
          </div>`
       : `
         <div class="radar-timeline">
           ${visibleItems
             .map((item) => {
-              const kindLabel = item.kind === 'credit' ? 'Tarjeta' : 'Suscripción';
+              const kindLabel = item.kind === 'credit' ? 'Tarjeta' : 'Fijo';
               const adviceText = hide ? item.adviceMasked : item.advice;
               const actionBtn =
                 item.kind === 'credit'
@@ -1547,13 +1700,13 @@ function renderPaymentRadar(radar, hide) {
         </div>
         ${
           hasMore
-            ? `<button type="button" class="radar-toggle-btn" id="radarToggleAllBtn">${radarShowAll ? 'Ver menos' : `Ver todas (${radar.items.length})`}</button>`
+            ? `<button type="button" class="radar-toggle-btn" id="radarToggleAllBtn">${radarShowAll ? 'Ver menos' : `Ver todos (${radar.items.length})`}</button>`
             : ''
         }
       `;
 
   return `
-    <section class="radar-card tone-${radar.tone}" aria-label="Copiloto Radar de Pagos">
+    <section class="radar-card tone-${radar.tone}" aria-label="Radar de Pagos">
       <div class="radar-head">
         <div class="radar-orb-wrap" aria-hidden="true">
           <div class="radar-orb-ring"></div>
@@ -1564,7 +1717,7 @@ function renderPaymentRadar(radar, hide) {
             <span class="radar-kicker">Radar de Pagos</span>
             <button type="button" class="radar-paydays-btn" id="openPaydaysBtn">
               ${SVG.calendar}
-              <span>Mis cobros</span>
+              <span>Cobros</span>
             </button>
           </div>
           <h3 class="radar-headline">${esc(hide ? radar.headlineMasked : radar.headline)}</h3>
@@ -1574,20 +1727,21 @@ function renderPaymentRadar(radar, hide) {
 
       <div class="radar-metrics">
         <div class="radar-metric">
-          <span class="radar-metric-label">Falta pagar</span>
+          <span class="radar-metric-label">Por pagar</span>
           <span class="radar-metric-val ${radar.totalDue > 0 ? 'text-danger' : 'text-accent'} ${maskClass}">${mask(radar.totalDue)}</span>
         </div>
         <div class="radar-metric">
-          <span class="radar-metric-label">Efectivo hoy</span>
+          <span class="radar-metric-label">Disponible</span>
           <span class="radar-metric-val ${maskClass}">${mask(radar.cashAvailable)}</span>
         </div>
         <div class="radar-metric">
-          <span class="radar-metric-label">${surplus ? 'Te sobra' : 'Te falta'}</span>
+          <span class="radar-metric-label">${surplus ? 'Libre' : 'Falta'}</span>
           <span class="radar-metric-val ${surplus ? 'text-accent' : 'text-danger'} ${maskClass}">${mask(Math.abs(radar.balanceAfterDue))}</span>
         </div>
       </div>
 
       ${paydayBanner}
+      ${remindBar}
       ${timelineHtml}
     </section>
   `;
@@ -1612,25 +1766,25 @@ function renderCards() {
 
     <section class="card">
       ${renderBulletGraph({
-        title: 'Uso de tus tarjetas',
+        title: 'Uso de crédito',
         valueLabel: `${totalUtilPct.toFixed(0)}% (${mask(m.totalDebtPEN)} / ${mask(totalLimit)})`,
         fillPct: totalUtilPct,
         targetPct: 30,
         safeZonePct: 30,
         color: totalUtilPct > 30 ? 'var(--danger)' : 'var(--accent)',
-        leftLegend: 'Recomendado: menos del 30%',
-        rightLegend: 'Buen nivel'
+        leftLegend: 'Meta ≤ 30%',
+        rightLegend: 'Saludable'
       })}
     </section>
 
     <div class="section-header">
-      <h3 class="section-title">Tarjetas de Crédito</h3>
+      <h3 class="section-title">Tarjetas</h3>
       <button class="pill-link" id="addNewCardBtn">+ Agregar</button>
     </div>
     <section class="cards-grid">
       ${
         credits.length === 0
-          ? `<p class="kpi-sub">Sin tarjetas de crédito registradas. Toca + Agregar para añadir una.</p>`
+          ? `<p class="kpi-sub">Sin tarjetas. Toca + Agregar.</p>`
           : credits
               .map((c) => {
                 const util = c.limit > 0 ? Math.min(100, (c.balance / c.limit) * 100) : 0;
@@ -1640,7 +1794,7 @@ function renderCards() {
                   ? 'Cerrada'
                   : c.strategy === 'liquidate'
                   ? 'Por cerrar'
-                  : 'Activa (<30%)';
+                  : 'Activa';
 
                 return `
                   <div class="bank-visual ${getBrandClass(c)} ${c.strategy === 'cancelled' ? 'is-cancelled' : ''} ${c.frozen ? 'is-frozen' : ''}">
@@ -1655,7 +1809,7 @@ function renderCards() {
                     <div style="margin:14px 0 10px">
                       <div class="bank-visual-num ${maskClass}">${mask(c.balance)}</div>
                       <div style="font-size:0.74rem;opacity:0.8;margin-top:2px">
-                        Línea ${mask(c.limit)} · Pago día ${c.dueDay || '-'}${c.usdDebt ? ` · +$${c.usdDebt.toFixed(2)} USD` : ''}
+                        Línea ${mask(c.limit)} · Día ${c.dueDay || '-'}${c.usdDebt ? ` · +$${c.usdDebt.toFixed(2)}` : ''}
                       </div>
                       <div style="height:5px;background:rgba(255,255,255,0.2);border-radius:99px;margin-top:8px;overflow:hidden">
                         <div style="height:100%;width:${util}%;background:${util > 30 ? '#fca5a5' : '#6ee7b7'}"></div>
@@ -1667,14 +1821,14 @@ function renderCards() {
                         c.strategy !== 'cancelled'
                           ? `
                             <button class="bank-btn" data-quick-pay="${c.id}">Pagar</button>
-                            <button class="bank-btn ghost" data-freeze-card="${c.id}">${c.frozen ? 'Descongelar' : 'Congelar'}</button>
+                            <button class="bank-btn ghost" data-freeze-card="${c.id}">${c.frozen ? 'Activar' : 'Congelar'}</button>
                           `
                           : ''
                       }
                       <button class="bank-btn ghost" data-edit-card="${c.id}">Editar</button>
                       ${
                         c.strategy === 'liquidate' && c.balance <= 0.01
-                          ? `<button class="bank-btn" data-cancel-card="${c.id}">Marcar cerrada</button>`
+                          ? `<button class="bank-btn" data-cancel-card="${c.id}">Cerrar</button>`
                           : ''
                       }
                     </div>
@@ -1686,7 +1840,7 @@ function renderCards() {
     </section>
 
     <div class="section-header" style="margin-top:8px">
-      <h3 class="section-title">Mis cuentas</h3>
+      <h3 class="section-title">Cuentas</h3>
     </div>
     <section class="cards-grid">
       ${debits
@@ -1702,11 +1856,11 @@ function renderCards() {
               <div class="bank-visual-num ${maskClass}">${mask(d.balance)}</div>
             </div>
             <div style="display:flex;gap:8px">
-              <button class="bank-btn ghost" data-edit-card="${d.id}">Ajustar</button>
+              <button class="bank-btn ghost" data-edit-card="${d.id}">Editar</button>
               ${
                 isOperating(d)
                   ? `<button class="bank-btn ghost" data-move-from="${d.id}">Mover</button>
-                     <button class="bank-btn ghost" data-filter-account="${d.id}">Movimientos</button>`
+                     <button class="bank-btn ghost" data-filter-account="${d.id}">Historial</button>`
                   : ''
               }
               ${
@@ -1779,15 +1933,15 @@ const SUB_ICONS = {
 };
 
 const SUB_PRESETS = [
-  { name: 'Entel', amount: 49.9, currency: 'PEN', iconKey: 'phone', color: '#FF5A00', category: 'Servicios / Celular' },
-  { name: 'Claro', amount: 49.9, currency: 'PEN', iconKey: 'phone', color: '#D92D20', category: 'Servicios / Celular' },
-  { name: 'Movistar', amount: 49.9, currency: 'PEN', iconKey: 'phone', color: '#00A9E0', category: 'Servicios / Celular' },
-  { name: 'Spotify', amount: 20.9, currency: 'PEN', iconKey: 'music', color: '#1DB954', category: 'Ocio / Salidas' },
-  { name: 'Netflix', amount: 28.9, currency: 'PEN', iconKey: 'video', color: '#E50914', category: 'Ocio / Salidas' },
-  { name: 'YouTube', amount: 23.9, currency: 'PEN', iconKey: 'video', color: '#FF0000', category: 'Ocio / Salidas' },
-  { name: 'Google One', amount: 6.49, currency: 'PEN', iconKey: 'cloud', color: '#2563EB', category: 'Servicios / Celular' },
-  { name: 'iCloud+', amount: 0.99, currency: 'USD', iconKey: 'cloud', color: '#0284C7', category: 'Servicios / Celular' },
-  { name: 'Internet', amount: 79.0, currency: 'PEN', iconKey: 'wifi', color: '#0EA5E9', category: 'Vivienda / Aporte Casa' },
+  { name: 'Entel', amount: 49.9, currency: 'PEN', iconKey: 'phone', color: '#FF5A00', category: 'Servicios' },
+  { name: 'Claro', amount: 49.9, currency: 'PEN', iconKey: 'phone', color: '#D92D20', category: 'Servicios' },
+  { name: 'Movistar', amount: 49.9, currency: 'PEN', iconKey: 'phone', color: '#00A9E0', category: 'Servicios' },
+  { name: 'Spotify', amount: 20.9, currency: 'PEN', iconKey: 'music', color: '#1DB954', category: 'Ocio' },
+  { name: 'Netflix', amount: 28.9, currency: 'PEN', iconKey: 'video', color: '#E50914', category: 'Ocio' },
+  { name: 'YouTube', amount: 23.9, currency: 'PEN', iconKey: 'video', color: '#FF0000', category: 'Ocio' },
+  { name: 'Google One', amount: 6.49, currency: 'PEN', iconKey: 'cloud', color: '#2563EB', category: 'Servicios' },
+  { name: 'iCloud+', amount: 0.99, currency: 'USD', iconKey: 'cloud', color: '#0284C7', category: 'Servicios' },
+  { name: 'Internet', amount: 79.0, currency: 'PEN', iconKey: 'wifi', color: '#0EA5E9', category: 'Casa' },
   { name: 'Gym', amount: 99.0, currency: 'PEN', iconKey: 'gym', color: '#F59E0B', category: 'Salud' }
 ];
 
@@ -1826,13 +1980,13 @@ function renderSubscriptions() {
   const heroVal = isCurrent ? summary.remainingPEN : summary.totalScheduledPEN;
   const heroSub = isCurrent
     ? summary.items.length === 0
-      ? 'Sin suscripciones registradas'
+      ? 'Sin suscripciones'
       : summary.remainingPEN === 0
-      ? 'Todo pagado este mes'
+      ? 'Todo pagado'
       : 'Pendiente este mes'
     : isFuture
-    ? `Vence en ${capMonth}`
-    : `Total en ${capMonth}`;
+    ? `En ${capMonth}`
+    : `Total ${capMonth}`;
 
   // Build Monday-first 7-column calendar grid
   const firstDow = (new Date(y, m - 1, 1).getDay() + 6) % 7; // 0 = Mon .. 6 = Sun
@@ -1891,7 +2045,7 @@ function renderSubscriptions() {
 
   return `
     <div class="sub-topbar-row">
-      <span class="kpi-sub">${summary.items.length} pagos fijos</span>
+      <span class="kpi-sub">${summary.items.length} activas</span>
       <button type="button" class="btn btn-sm btn-ink" id="addSubBtn">+ Agregar</button>
     </div>
 
@@ -1921,14 +2075,14 @@ function renderSubscriptions() {
 
     <section>
       <div class="sub-upcoming-head">
-        <h3>Próximos</h3>
-        <button type="button" class="sub-sort-pill" id="subSortBtn">${subSortBy === 'amount' ? 'Por monto ⌄' : 'Por fecha ⌄'}</button>
+        <h3>Próximas</h3>
+        <button type="button" class="sub-sort-pill" id="subSortBtn">${subSortBy === 'amount' ? 'Monto ⌄' : 'Fecha ⌄'}</button>
       </div>
       ${
         sortedItems.length === 0
           ? `<div class="card" style="text-align:center;padding:24px 16px">
-              <p class="kpi-sub" style="margin-bottom:12px">Agrega tus planes de celular, Spotify, Netflix o pagos mensuales para verlos en tu calendario.</p>
-              <button type="button" class="btn btn-ink btn-sm" id="addSubEmptyBtn">+ Agregar suscripción</button>
+              <p class="kpi-sub" style="margin-bottom:12px">Agrega celular, streaming o pagos fijos.</p>
+              <button type="button" class="btn btn-ink btn-sm" id="addSubEmptyBtn">+ Agregar</button>
             </div>`
           : `<div class="sub-list">
               ${sortedItems
@@ -1972,23 +2126,23 @@ function renderCFO() {
 
   return `
     <section class="hero-balance" style="padding-top:4px">
-      <span class="hero-label">Puedes gastar hoy</span>
+      <span class="hero-label">Tope de hoy</span>
       <div class="hero-amount text-primary tabular ${hide ? 'balance-masked' : ''}" data-count-to="${hide ? '' : m.dailySafeCap}">${maskAmount(formatPEN(m.dailySafeCap), hide)}</div>
       <div class="hero-sub-pills">
-        <span class="badge badge-neutral">${m.daysToPayday}d al próximo sueldo</span>
-        <span class="badge badge-accent">Dinero reservado: ${maskAmount(formatPEN(m.fixedReserve), hide)}</span>
-        <span class="badge badge-primary">Ahorras en intereses: +${formatPEN(estSaved)}/mes</span>
+        <span class="badge badge-neutral">${m.daysToPayday}d al cobro</span>
+        <span class="badge badge-accent">Reserva: ${maskAmount(formatPEN(m.fixedReserve), hide)}</span>
+        <span class="badge badge-primary">Ahorro: +${formatPEN(estSaved)}/mes</span>
       </div>
     </section>
 
     <section class="card">
       <div class="card-header">
-        <h3 class="card-title">Intereses: Pago mínimo vs. Pago total</h3>
-        <span class="badge badge-accent">${m.liquidateDebtPEN > 0 ? `${formatPEN(m.liquidateDebtPEN)} por cerrar` : 'Sin deudas pendientes'}</span>
+        <h3 class="card-title">Ahorro en intereses</h3>
+        <span class="badge badge-accent">${m.liquidateDebtPEN > 0 ? `${formatPEN(m.liquidateDebtPEN)} por cerrar` : 'Sin deudas'}</span>
       </div>
       <div class="list-head" style="margin-bottom:4px">
-        <span class="kpi-sub">Pago mínimo 6m: ${formatPEN(estMinCost6m)} interés</span>
-        <span class="kpi-sub text-accent">Pago total: S/ 0.00</span>
+        <span class="kpi-sub">Mínimo (6m): ${formatPEN(estMinCost6m)}</span>
+        <span class="kpi-sub text-accent">Total: S/ 0.00</span>
       </div>
       <div class="tcea-compare-bar">
         <div style="width:${m.liquidateDebtPEN > 0 ? 78 : 0}%;background:var(--danger)"></div>
@@ -2000,14 +2154,14 @@ function renderCFO() {
       m.ioCard
         ? `<section class="card">
             ${renderBulletGraph({
-              title: 'Límite recomendado de tu tarjeta (30%)',
+              title: 'Tarjeta activa (30%)',
               valueLabel: `${formatPEN(m.ioCard.balance)} / ${formatPEN(m.ioCard.limit)}`,
               fillPct: m.ioUtilPct,
               targetPct: 30,
               safeZonePct: 30,
               color: m.ioUtilPct > 30 ? 'var(--danger)' : 'var(--accent)',
-              leftLegend: `Recomendado mensual ≤ ${formatPEN(m.ioMaxAllowed)}`,
-              rightLegend: 'Pago 100% cada día 7–8'
+              leftLegend: `Meta ≤ ${formatPEN(m.ioMaxAllowed)}`,
+              rightLegend: 'Paga total cada mes'
             })}
           </section>`
         : ''
@@ -2016,7 +2170,7 @@ function renderCFO() {
     <section class="grid-2">
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">¿Puedo hacer este gasto?</h3>
+          <h3 class="card-title">¿Puedo comprarlo?</h3>
           <span class="badge badge-primary">1 día = S/ 100</span>
         </div>
 
@@ -2039,13 +2193,13 @@ function renderCFO() {
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Repartir mi pago</h3>
-          <span class="badge badge-accent">1 clic</span>
+          <h3 class="card-title">Repartir ingreso</h3>
+          <span class="badge badge-accent">Guía</span>
         </div>
         <div class="list-stack">
-          <button class="btn btn-ghost" data-payday="22">Día 22 · Sueldo 35% (S/ 630)</button>
-          <button class="btn btn-ghost" data-payday="7">Día 7 · Sueldo 65% (S/ 1,170)</button>
-          <button class="btn btn-ghost" data-payday="mozo">Domingo Mozo · Fin de semana (S/ 200)</button>
+          <button class="btn btn-ghost" data-payday="22">Día 22 · S/ 630</button>
+          <button class="btn btn-ghost" data-payday="7">Día 7 · S/ 1,170</button>
+          <button class="btn btn-ghost" data-payday="mozo">Extra · S/ 200</button>
         </div>
         <div id="paydayOutput" style="margin-top:10px"></div>
       </div>
@@ -2053,27 +2207,27 @@ function renderCFO() {
 
     <section class="card">
       <div class="card-header">
-        <h3 class="card-title">Plan para salir de deudas</h3>
+        <h3 class="card-title">Plan de salida</h3>
         <span class="badge badge-accent">Ahorras ~${formatPEN(estSaved)}/mes</span>
       </div>
       <div class="list-stack">
         <div class="tx-row">
           <div><strong>18–20 Dic</strong> · Ripley + AMEX</div>
-          <span class="badge badge-danger">Cancelar</span>
+          <span class="badge badge-danger">Cerrar</span>
         </div>
         <div class="tx-row">
           <div><strong>22 Dic – 06 Ene</strong> · Tope ${formatPEN(m.dailySafeCap)}/día</div>
-          <span class="badge badge-warn">Cero TC</span>
+          <span class="badge badge-warn">Sin crédito</span>
         </div>
         <div class="tx-row">
-          <div><strong>07 Ene</strong> · Liquidar CMR + iO</div>
-          <span class="badge badge-accent">Cancelar CMR</span>
+          <div><strong>07 Ene</strong> · CMR + iO</div>
+          <span class="badge badge-accent">Cerrar CMR</span>
         </div>
       </div>
       <details class="apple-disclosure">
-        <summary>Cómo cerrar una tarjeta sin cobros extra</summary>
+        <summary>Cómo cerrar una tarjeta</summary>
         <p class="kpi-sub" style="margin-top:8px">
-          Paga el total facturado, espera 24–48h, pide el cierre definitivo (incluye intereses pendientes), rechaza promociones de retención y guarda tu constancia de cuenta cerrada.
+          Paga el total, espera 48h, pide cierre definitivo y guarda la constancia.
         </p>
       </details>
     </section>
@@ -2108,18 +2262,18 @@ function renderReports() {
 
   return `
     <section class="hero-balance" style="padding-top:4px">
-      <span class="hero-label">Ahorro anual en intereses</span>
+      <span class="hero-label">Ahorro anual</span>
       <div class="hero-amount text-accent tabular ${hide ? 'balance-masked' : ''}" data-count-to="${hide ? '' : annualTceaSaved}">${maskAmount(formatPEN(annualTceaSaved), hide)}</div>
       <div class="hero-sub-pills">
-        <span class="badge badge-accent">~${formatPEN(monthlyTceaSaved)}/mes ahorrados</span>
+        <span class="badge badge-accent">~${formatPEN(monthlyTceaSaved)}/mes</span>
         <span class="badge badge-neutral">Emergencia: ${maskAmount(formatPEN(m.emergencyFund), hide)} / ${formatPEN(state.emergencyGoal)}</span>
       </div>
     </section>
 
     <section class="card">
       <div class="card-header">
-        <h3 class="card-title">Presupuestos (${esc(monthKey)})</h3>
-        <span class="kpi-sub">Toca para editar tope</span>
+        <h3 class="card-title">Topes (${esc(monthKey)})</h3>
+        <span class="kpi-sub">Toca para editar</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
         ${budgetCats
@@ -2147,19 +2301,19 @@ function renderReports() {
     <section class="grid-2">
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Gastos de los últimos 28 días</h3>
-          <span class="badge badge-neutral" id="heatTapPill">Toca un día para ver gasto</span>
+          <h3 class="card-title">Últimos 28 días</h3>
+          <span class="badge badge-neutral" id="heatTapPill">Toca un día</span>
         </div>
         ${render28DayHeatmap(m.dailySafeCap)}
 
         <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
         <div class="card-header">
-          <h3 class="card-title">En qué gastas más</h3>
-          <button class="btn btn-sm btn-ghost" id="exportCsvBtn">Exportar CSV</button>
+          <h3 class="card-title">Por categoría</h3>
+          <button class="btn btn-sm btn-ghost" id="exportCsvBtn">CSV</button>
         </div>
         ${
           entries.length === 0
-            ? `<p class="kpi-sub">Registra tus gastos diarios para ver en qué se va tu dinero.</p>`
+            ? `<p class="kpi-sub">Registra gastos para ver tu resumen.</p>`
             : `<div>
                 ${entries
                   .map(([cat, val], i) => {
@@ -2167,7 +2321,7 @@ function renderReports() {
                     return `
                       <div class="ranked-row">
                         <div>
-                          <div style="font-size:0.84rem;font-weight:600">${i + 1}. ${cat}</div>
+                          <div style="font-size:0.84rem;font-weight:600">${i + 1}. ${esc(cat)}</div>
                           <div class="progress-track" style="margin-top:5px">
                             <div class="progress-fill" style="width:${(val / maxVal) * 100}%;background:var(--primary)"></div>
                           </div>
@@ -2186,16 +2340,16 @@ function renderReports() {
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Cuenta & Usuarios (${usersCount})</h3>
+          <h3 class="card-title">Cuenta (${usersCount})</h3>
           <span class="badge badge-primary">@${activeUser()}</span>
         </div>
         <button type="button" class="btn btn-ink btn-sm btn-full" id="openUsersFromSettings">
-          ${session?.role === 'admin' ? 'Gestionar Usuarios / Crear Cuenta' : 'Mi Seguridad & Sesión'}
+          ${session?.role === 'admin' ? 'Gestionar usuarios' : 'Seguridad y sesión'}
         </button>
 
         <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
         <div class="card-header">
-          <h3 class="card-title">Tema Visual</h3>
+          <h3 class="card-title">Tema</h3>
         </div>
         <div class="segmented" id="themeSegmented">
           <button type="button" class="seg-btn ${themePref === 'light' ? 'active' : ''}" data-set-theme="light">Claro</button>
@@ -2205,22 +2359,22 @@ function renderReports() {
 
         <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
         <div class="card-header">
-          <h3 class="card-title">Parámetros CFO</h3>
+          <h3 class="card-title">Ajustes de caja</h3>
         </div>
         <form id="cfoParamsForm" class="form-stack">
           <div class="form-row">
             <label class="field">
-              <span>Reserva Fija (S/)</span>
+              <span>Reserva fija (S/)</span>
               <input type="number" step="10" min="0" id="paramFixed" value="${state.fixedCommitmentsRemaining}" />
             </label>
             <label class="field">
-              <span>Meta Emergencia (S/)</span>
+              <span>Meta ahorro (S/)</span>
               <input type="number" step="50" min="100" id="paramGoal" value="${state.emergencyGoal}" />
             </label>
           </div>
           <div class="form-row">
             <label class="field">
-              <span>Tipo Cambio USD</span>
+              <span>Dólar (S/)</span>
               <input type="number" step="0.01" min="2" id="paramUsd" value="${state.usdRate}" />
             </label>
             <div style="display:flex;align-items:flex-end">
@@ -2231,31 +2385,31 @@ function renderReports() {
 
         <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
         <div class="card-header">
-          <h3 class="card-title">Copia en la nube (GitHub)</h3>
+          <h3 class="card-title">Respaldo nube</h3>
           <span class="badge ${token && gistId ? 'badge-accent' : 'badge-warn'}">${token && gistId ? 'Conectado' : 'Local'}</span>
         </div>
         <form id="syncForm" class="form-stack">
           <label class="field">
-            <span>Clave de acceso</span>
+            <span>Token GitHub</span>
             <input type="password" id="syncToken" value="${token || ''}" placeholder="ghp_..." />
           </label>
           <label class="field">
-            <span>ID de copia</span>
-            <input type="text" id="syncGistId" value="${gistId || ''}" placeholder="Se crea automático" />
+            <span>ID respaldo</span>
+            <input type="text" id="syncGistId" value="${gistId || ''}" placeholder="Automático" />
           </label>
           <div style="display:flex;flex-wrap:wrap;gap:8px">
-            <button type="button" class="btn btn-ink btn-sm" id="pushGistBtn">Guardar copia</button>
-            <button type="button" class="btn btn-accent btn-sm" id="pullGistBtn">Restaurar copia</button>
+            <button type="button" class="btn btn-ink btn-sm" id="pushGistBtn">Subir</button>
+            <button type="button" class="btn btn-accent btn-sm" id="pullGistBtn">Bajar</button>
           </div>
           <div class="sync-inline-msg" id="syncInlineMsg" hidden></div>
-          ${lastSync ? `<span class="kpi-sub">Última copia: ${new Date(lastSync).toLocaleTimeString('es-PE')}</span>` : ''}
+          ${lastSync ? `<span class="kpi-sub">Último: ${new Date(lastSync).toLocaleTimeString('es-PE')}</span>` : ''}
         </form>
 
         <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
         <div style="display:flex;flex-wrap:wrap;gap:8px">
-          <button class="btn btn-ghost btn-sm" id="exportJsonBtn">Descargar respaldo</button>
+          <button class="btn btn-ghost btn-sm" id="exportJsonBtn">Exportar</button>
           <label class="btn btn-ghost btn-sm" style="cursor:pointer">
-            Restaurar
+            Importar
             <input type="file" id="importJsonInput" accept=".json" hidden />
           </label>
           <button class="btn btn-danger btn-sm" id="resetDataBtn">Reiniciar</button>
@@ -2293,13 +2447,13 @@ function setNumpadValue(valStr) {
   if (currentTxType === 'expense') {
     const days = num / 100;
     pill.textContent =
-      num > 0 ? `Equivale a ${days.toFixed(2)} días de trabajo` : 'Meta diaria: S/ 100.00';
+      num > 0 ? `Equivale a ${days.toFixed(1)} días` : 'Monto en soles';
   } else if (currentTxType === 'payment') {
-    pill.textContent = `1 USD = S/ ${(state.usdRate || USD_RATE_EST).toFixed(2)} · Sin comisión`;
+    pill.textContent = `1 USD = S/ ${(state.usdRate || USD_RATE_EST).toFixed(2)}`;
   } else if (currentTxType === 'transfer') {
-    pill.textContent = 'Transferencia entre tus cuentas';
+    pill.textContent = 'Entre tus cuentas';
   } else {
-    pill.textContent = 'Reparte tu ingreso: 35% día 22 · 65% día 7';
+    pill.textContent = 'Ingreso directo';
   }
 }
 
@@ -2336,19 +2490,19 @@ function updateAccountHint() {
   const acc = state.accounts.find((a) => a.id === accId);
   const hint = document.getElementById('txAccountBalanceHint');
   if (acc && hint) {
-    hint.textContent = `${acc.kind === 'credit' ? 'Deuda' : 'Balance'}: ${formatPEN(acc.balance)}`;
+    hint.textContent = `${acc.kind === 'credit' ? 'Deuda' : 'Saldo'}: ${formatPEN(acc.balance)}`;
   }
 
   const alertBox = document.getElementById('txCfoAlert');
   if (currentTxType === 'expense' && acc && acc.frozen) {
     alertBox.hidden = false;
-    alertBox.textContent = `CONGELADA: ${acc.name}. Descongélala en Tarjetas para usarla.`;
+    alertBox.textContent = `Congelada: ${acc.name}. Actívala en Cuentas.`;
   } else if (currentTxType === 'expense' && acc && acc.strategy === 'liquidate') {
     alertBox.hidden = false;
-    alertBox.textContent = `${acc.name}: prohibido usar (en cancelación).`;
+    alertBox.textContent = `${acc.name}: en cierre, evita usarla.`;
   } else if (currentTxType === 'expense' && acc && acc.id === 'cc-io') {
     alertBox.hidden = false;
-    alertBox.textContent = `iO: mantener bajo S/ 270 (30%).`;
+    alertBox.textContent = 'iO: mantén bajo S/ 270 (30%).';
   } else {
     alertBox.hidden = true;
   }
@@ -2362,10 +2516,10 @@ function openTxModal(presetType = 'expense', presetData = {}) {
   if (editEl) editEl.value = presetData.editId || '';
 
   const titles = {
-    expense: presetData.editId ? 'Editar gasto' : 'Nuevo gasto',
-    income: presetData.editId ? 'Editar ingreso' : 'Nuevo ingreso',
+    expense: presetData.editId ? 'Editar gasto' : 'Gasto',
+    income: presetData.editId ? 'Editar ingreso' : 'Ingreso',
     payment: presetData.editId ? 'Editar pago' : 'Pagar tarjeta',
-    transfer: presetData.editId ? 'Editar transferencia' : 'Transferir entre cuentas'
+    transfer: presetData.editId ? 'Editar movimiento' : 'Mover dinero'
   };
   document.getElementById('txModalTitle').textContent = titles[currentTxType] || 'Registrar';
 
@@ -2455,7 +2609,7 @@ function onTxAccountChange() {
 function applyPastedMessage() {
   const parsed = parseWalletMessage(document.getElementById('txPasteText').value);
   if (!parsed) {
-    showToast('No encontré un monto. Revisa el texto.');
+    showToast('Sin monto detectado.');
     return;
   }
   currentTxType = parsed.direction;
@@ -2463,7 +2617,7 @@ function applyPastedMessage() {
     b.classList.toggle('active', b.dataset.type === currentTxType);
   });
   document.getElementById('txModalTitle').textContent =
-    currentTxType === 'income' ? 'Registrar ingreso' : 'Registrar gasto';
+    currentTxType === 'income' ? 'Ingreso' : 'Gasto';
   const walletAcc = parsed.channel
     ? state.accounts.find((a) => isOperating(a) && a.wallet === parsed.channel)
     : null;
@@ -2473,7 +2627,7 @@ function applyPastedMessage() {
   document.getElementById('txPasteWrap').open = false;
   haptic(12);
   showToast(
-    `Detectado: ${formatPEN(parsed.amount)}${parsed.channel ? ` · ${CHANNELS[parsed.channel].label}` : ''}. Revísalo y guarda.`
+    `Detectado: ${formatPEN(parsed.amount)}${parsed.channel ? ` · ${CHANNELS[parsed.channel].label}` : ''}`
   );
 }
 
@@ -2540,22 +2694,25 @@ function baseRefreshTxFormFields(presetData = {}) {
       .join('');
     if (presetData.accountId) accountSel.value = presetData.accountId;
 
-    catSel.innerHTML = CATEGORIES[currentTxType]
-      .map((c) => `<option value="${c}">${c}</option>`)
-      .join('');
+    const baseCats = CATEGORIES[currentTxType] || [];
+    const catList =
+      presetData.category && !baseCats.includes(presetData.category)
+        ? [presetData.category, ...baseCats]
+        : baseCats;
+    catSel.innerHTML = catList.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
     if (presetData.category) catSel.value = presetData.category;
 
     if (currentTxType === 'income') {
       presetsWrap.innerHTML = `
-        <button type="button" class="chip" data-preset='{"amount":630,"desc":"Sueldo 35%","cat":"Sueldo Oficina (35% - Día 22)"}'>Sueldo 35% (630)</button>
-        <button type="button" class="chip" data-preset='{"amount":1170,"desc":"Sueldo 65%","cat":"Sueldo Oficina (65% - Día 7)"}'>Sueldo 65% (1,170)</button>
-        <button type="button" class="chip" data-preset='{"amount":100,"desc":"Mozo","cat":"Mozo Fin de Semana"}'>Mozo (100)</button>
-        <button type="button" class="chip" data-preset='{"amount":20,"desc":"Propina","cat":"Propinas Mozo","acc":"debit-tips"}'>Propina (20)</button>
+        <button type="button" class="chip" data-preset='{"amount":630,"desc":"Sueldo 35%","cat":"Sueldo"}'>Sueldo 35% (630)</button>
+        <button type="button" class="chip" data-preset='{"amount":1170,"desc":"Sueldo 65%","cat":"Sueldo"}'>Sueldo 65% (1,170)</button>
+        <button type="button" class="chip" data-preset='{"amount":100,"desc":"Extra","cat":"Trabajo extra"}'>Extra (100)</button>
+        <button type="button" class="chip" data-preset='{"amount":20,"desc":"Propina","cat":"Propinas","acc":"debit-tips"}'>Propina (20)</button>
       `;
     } else {
       presetsWrap.innerHTML = `
-        <button type="button" class="chip" data-preset='{"amount":15,"desc":"Menú","cat":"Alimentación"}'>Menú S/15</button>
-        <button type="button" class="chip" data-preset='{"amount":6,"desc":"Pasaje","cat":"Transporte / Pasajes"}'>Pasaje S/6</button>
+        <button type="button" class="chip" data-preset='{"amount":15,"desc":"Menú","cat":"Comida"}'>Menú S/15</button>
+        <button type="button" class="chip" data-preset='{"amount":6,"desc":"Pasaje","cat":"Transporte"}'>Pasaje S/6</button>
       `;
     }
   }
@@ -2603,7 +2760,7 @@ function render() {
   if (privBtn) privBtn.innerHTML = state.hideBalance ? SVG.eyeOff : SVG.eye;
 
   const bellDot = document.getElementById('bellDot');
-  if (bellDot) bellDot.hidden = getMetrics(state).urgentDecDebt <= 0;
+  if (bellDot) bellDot.hidden = getPaymentRadar(state).urgentCount <= 0;
 
   if (currentView === 'dashboard') viewContainer.innerHTML = renderDashboard();
   else if (currentView === 'transactions') viewContainer.innerHTML = renderTransactions();
@@ -2735,14 +2892,6 @@ function bindViewEvents() {
     };
   });
 
-  document.querySelectorAll('[data-bar-info]').forEach((bar) => {
-    bar.onclick = () => {
-      const pill = document.getElementById('barTapPill');
-      if (pill) pill.textContent = bar.dataset.barInfo;
-      haptic();
-    };
-  });
-
   const cta = document.getElementById('simRegisterBtn');
   if (cta) {
     cta.onclick = () =>
@@ -2867,6 +3016,19 @@ function bindViewEvents() {
     };
   }
 
+  const radarAlertToggleBtn = document.getElementById('radarAlertToggleBtn');
+  if (radarAlertToggleBtn) {
+    radarAlertToggleBtn.onclick = () => handleToggleRadarAlerts();
+  }
+
+  const radarExportIcsBtn = document.getElementById('radarExportIcsBtn');
+  if (radarExportIcsBtn) {
+    radarExportIcsBtn.onclick = () => {
+      const radar = getPaymentRadar(state);
+      exportRadarICS(radar.items, 'mi-wallet-pagos.ics');
+    };
+  }
+
   document.querySelectorAll('[data-radar-pay-sub]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const subId = btn.dataset.radarPaySub;
@@ -2876,9 +3038,9 @@ function bindViewEvents() {
       haptic(12);
       render();
       if (res.paid) {
-        showToast(`${subName} marcado como pagado`, () => {
+        showToast(`${subName} pagado`, () => {
           toggleSubscriptionPaid(state, subId, monthKey, activeUser());
-          showToast('Pago revertido');
+          showToast('Revertido');
           render();
         });
       }
@@ -2952,14 +3114,14 @@ function bindViewEvents() {
               <div style="width:16%;background:var(--warn)"></div>
               <div style="width:84%;background:var(--accent)"></div>
             </div>
-            <p class="kpi-sub">S/ 100 Emergencia (16%) · S/ 530 Caja Fija (84%).</p>
+            <p class="kpi-sub">S/ 100 ahorro (16%) · S/ 530 gastos (84%).</p>
             <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPay22">Registrar S/ 630</button>
           </div>`;
         document.getElementById('regPay22').onclick = () =>
           openTxModal('income', {
             amount: 630,
             desc: 'Sueldo 35%',
-            category: 'Sueldo Oficina (35% - Día 22)'
+            category: 'Sueldo'
           });
       } else if (mode === '7') {
         out.innerHTML = `
@@ -2970,42 +3132,34 @@ function bindViewEvents() {
               <div style="width:13%;background:var(--warn)"></div>
               <div style="width:64%;background:var(--accent)"></div>
             </div>
-            <p class="kpi-sub">Pagar 100% iO (≤S/ 270) · S/ 150 Emergencia · S/ 750 Caja.</p>
+            <p class="kpi-sub">Paga iO (≤ S/ 270) · S/ 150 ahorro · S/ 750 gastos.</p>
             <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPay7">Registrar S/ 1,170</button>
           </div>`;
         document.getElementById('regPay7').onclick = () =>
           openTxModal('income', {
             amount: 1170,
             desc: 'Sueldo 65%',
-            category: 'Sueldo Oficina (65% - Día 7)'
+            category: 'Sueldo'
           });
       } else {
         out.innerHTML = `
           <div class="verdict-box approved">
-            <strong>Mozo · S/ 200.00 + Propinas</strong>
+            <strong>Extra · S/ 200.00</strong>
             <div class="split-bar">
               <div style="width:83%;background:var(--accent)"></div>
               <div style="width:17%;background:var(--primary)"></div>
             </div>
-            <p class="kpi-sub">S/ 200 a Débito Principal · ~S/ 40 propinas al colchón.</p>
+            <p class="kpi-sub">S/ 200 a cuenta principal · propinas aparte.</p>
             <button class="btn btn-sm btn-ink" style="margin-top:8px" id="regPayMozo">Registrar S/ 200</button>
           </div>`;
         document.getElementById('regPayMozo').onclick = () =>
           openTxModal('income', {
             amount: 200,
-            desc: 'Mozo Fin de Semana',
-            category: 'Mozo Fin de Semana'
+            desc: 'Ingreso extra',
+            category: 'Trabajo extra'
           });
       }
     });
-  });
-
-  document.querySelectorAll('[data-filter-type]').forEach((chip) => {
-    chip.onclick = () => {
-      txFilterType = chip.dataset.filterType;
-      saveFilters();
-      render();
-    };
   });
 
   const txSearch = document.getElementById('txSearch');
@@ -3015,7 +3169,7 @@ function bindViewEvents() {
       saveFilters();
       const list = getFilteredTransactions(txSearchQuery);
       const countEl = document.getElementById('txCountLabel');
-      if (countEl) countEl.textContent = `Historial (${list.length})`;
+      if (countEl) countEl.textContent = `Movimientos (${list.length})`;
       const container = document.getElementById('txFullList');
       if (container) {
         container.innerHTML = renderGroupedTransactions(list);
@@ -3023,9 +3177,6 @@ function bindViewEvents() {
       }
     });
   }
-
-  const txViewAddBtn = document.getElementById('txViewAddBtn');
-  if (txViewAddBtn) txViewAddBtn.onclick = () => openTxModal('expense');
 
   const addNewCardBtn = document.getElementById('addNewCardBtn');
   if (addNewCardBtn) addNewCardBtn.onclick = () => openCardModal(null);
@@ -3037,7 +3188,7 @@ function bindViewEvents() {
         amount: 100,
         desc: 'Aporte Emergencia',
         accountId: 'debit-emergency',
-        category: 'Otros Ingresos'
+        category: 'Otros ingresos'
       });
   }
 
@@ -3048,12 +3199,12 @@ function bindViewEvents() {
   document.querySelectorAll('[data-cancel-card]').forEach((b) => {
     b.onclick = () => {
       const card = state.accounts.find((a) => a.id === b.dataset.cancelCard);
-      if (card && confirm(`¿Marcar ${card.name} como cancelada?`)) {
+      if (card && confirm(`¿Cerrar ${card.name}?`)) {
         card.strategy = 'cancelled';
         card.balance = 0;
         card.usdDebt = 0;
         saveState(state, activeUser());
-        showToast(`${card.name} cancelada`);
+        showToast(`${card.name} cerrada`);
         render();
       }
     };
@@ -3082,7 +3233,7 @@ function bindViewEvents() {
       if (msgEl) {
         msgEl.hidden = false;
         msgEl.className = 'sync-inline-msg error';
-        msgEl.textContent = 'Pega tu GitHub Token (gist) antes de sincronizar.';
+        msgEl.textContent = 'Ingresa tu token primero.';
       }
       return;
     }
@@ -3121,14 +3272,14 @@ function bindViewEvents() {
         const acc = state.accounts.find((a) => a.id === t.accountId)?.name || '';
         rows.push([t.date, t.type, t.amount, `"${t.desc}"`, `"${t.category}"`, `"${acc}"`]);
       });
-      downloadFile(`plasma-${activeUser()}-${todayISO()}.csv`, rows.map((r) => r.join(',')).join('\n'), 'text/csv');
+      downloadFile(`mi-wallet-${activeUser()}-${todayISO()}.csv`, rows.map((r) => r.join(',')).join('\n'), 'text/csv');
     };
   }
 
   const exportJsonBtn = document.getElementById('exportJsonBtn');
   if (exportJsonBtn) {
     exportJsonBtn.onclick = () => {
-      downloadFile(`plasma-${activeUser()}-${todayISO()}.json`, JSON.stringify(state, null, 2), 'application/json');
+      downloadFile(`mi-wallet-${activeUser()}-${todayISO()}.json`, JSON.stringify(state, null, 2), 'application/json');
     };
   }
 
@@ -3175,13 +3326,13 @@ function renderAuditVerdict(res) {
     <div class="verdict-box ${res.cssClass}">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <strong style="font-size:0.92rem">${res.verdict}</strong>
-        <span class="badge badge-neutral mono">${res.mozoDays.toFixed(2)} días de mozo</span>
+        <span class="badge badge-neutral mono">${res.mozoDays.toFixed(1)} días</span>
       </div>
       <p class="kpi-sub" style="margin-top:6px">${res.reason}</p>
-      <p class="kpi-sub" style="margin-top:4px">Nuevo tope diario si compras: <strong>${formatPEN(res.newDailyCap)}/día</strong></p>
+      <p class="kpi-sub" style="margin-top:4px">Nuevo tope: <strong>${formatPEN(res.newDailyCap)}/día</strong></p>
       ${
-        res.verdict !== 'RECHAZADO'
-          ? `<button type="button" class="btn btn-sm btn-ink" id="simRegisterBtn" data-sim-register="${res.amount}" style="margin-top:10px">Registrar este gasto</button>`
+        res.cssClass !== 'rejected'
+          ? `<button type="button" class="btn btn-sm btn-ink" id="simRegisterBtn" data-sim-register="${res.amount}" style="margin-top:10px">Registrar gasto</button>`
           : ''
       }
     </div>
@@ -3190,11 +3341,15 @@ function renderAuditVerdict(res) {
 
 function downloadFile(filename, content, mime) {
   const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(a.href);
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
 // ---------- GLOBAL EVENTS ----------
@@ -3233,7 +3388,12 @@ if (topbarBoltBtn) {
 }
 
 const topbarAlertBtn = document.getElementById('topbarAlertBtn');
-if (topbarAlertBtn) topbarAlertBtn.onclick = () => switchView('cfo');
+if (topbarAlertBtn) {
+  topbarAlertBtn.onclick = () => {
+    const radar = getPaymentRadar(state);
+    switchView(radar.urgentCount > 0 ? 'cards' : 'cfo');
+  };
+}
 
 const mobileFabBtn = document.getElementById('mobileFabBtn');
 if (mobileFabBtn) mobileFabBtn.onclick = () => openTxModal('expense');
@@ -3281,6 +3441,14 @@ document.getElementById('numpad').addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const openModals = Array.from(document.querySelectorAll('.modal-backdrop:not([hidden])'));
+    if (openModals.length > 0) {
+      openModals[openModals.length - 1].hidden = true;
+      e.preventDefault();
+    }
+    return;
+  }
   const modal = document.getElementById('txModal');
   if (modal.hidden) return;
   const activeTag = document.activeElement?.tagName;
@@ -3294,8 +3462,6 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Backspace') {
     e.preventDefault();
     handleNumpadKey('back');
-  } else if (e.key === 'Escape') {
-    modal.hidden = true;
   }
 });
 
@@ -3335,12 +3501,12 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const amount = Number(document.getElementById('txAmount').value);
   if (!amount || amount <= 0) {
-    showToast('Ingresa un monto mayor a S/ 0.00');
+    showToast('Ingresa un monto mayor a 0');
     return;
   }
   const acc = state.accounts.find((a) => a.id === document.getElementById('txAccount').value);
   if (currentTxType === 'expense' && acc?.frozen) {
-    showToast('Tarjeta congelada: descongélala primero');
+    showToast('Tarjeta congelada · actívala primero');
     return;
   }
   if (
@@ -3349,14 +3515,14 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
     ['expense', 'payment', 'transfer'].includes(currentTxType) &&
     amount > acc.balance + 0.005
   ) {
-    showToast(`Saldo insuficiente en ${accountDisplayName(acc)}. Ajusta el saldo o mueve fondos.`);
+    showToast(`Saldo insuficiente en ${accountDisplayName(acc)}`);
     haptic(30);
     return;
   }
   if (currentTxType === 'transfer') {
     const targetId = document.getElementById('txTargetAccount').value;
     if (!targetId || targetId === (acc ? acc.id : '')) {
-      showToast('Elige una cuenta de destino distinta');
+      showToast('Elige otra cuenta destino');
       return;
     }
   }
@@ -3375,7 +3541,7 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
         : null,
     category:
       currentTxType === 'payment'
-        ? 'Pago Tarjeta de Crédito'
+        ? 'Pago de tarjeta'
         : document.getElementById('txCategory').value,
     channel: currentTxType === 'payment' ? null : txChannel,
     counterparty: isP2P ? document.getElementById('txCounterparty').value.trim() : ''
@@ -3385,10 +3551,10 @@ document.getElementById('txForm').addEventListener('submit', (e) => {
   if (editId) {
     updateTransaction(state, editId, tx, activeUser());
     document.getElementById('txEditId').value = '';
-    showToast('Movimiento actualizado');
+    showToast('Actualizado');
   } else {
     applyTransaction(state, tx, activeUser());
-    showToast('Movimiento guardado');
+    showToast('Guardado');
   }
   document.getElementById('txModal').hidden = true;
   render();
@@ -3431,7 +3597,7 @@ function openTxDetail(txId) {
     </div>
     <div class="form-row">
       <button type="button" class="btn btn-ink btn-full" id="txDetailEdit">Editar</button>
-      <button type="button" class="btn btn-ghost btn-full" id="txDetailDup">Duplicar hoy</button>
+      <button type="button" class="btn btn-ghost btn-full" id="txDetailDup">Duplicar</button>
     </div>
     <button type="button" class="btn btn-danger btn-full" id="txDetailDelete">Eliminar</button>
   `;
@@ -3485,8 +3651,8 @@ function openTxFiltersModal() {
     { key: 'all', label: 'Todos' },
     { key: 'expense', label: 'Gastos' },
     { key: 'income', label: 'Ingresos' },
-    { key: 'payment', label: 'Pago tarjeta' },
-    { key: 'transfer', label: 'Entre cuentas' }
+    { key: 'payment', label: 'Tarjetas' },
+    { key: 'transfer', label: 'Mover' }
   ];
 
   const paint = () => {
@@ -3530,7 +3696,7 @@ function openTxFiltersModal() {
       </div>
 
       <div class="form-row" style="margin-top:6px">
-        <button type="button" class="btn btn-ghost btn-full" id="txFiltersResetBtn">Limpiar filtros</button>
+        <button type="button" class="btn btn-ghost btn-full" id="txFiltersResetBtn">Limpiar</button>
         <button type="button" class="btn btn-ink btn-full" id="txFiltersApplyBtn">Aplicar</button>
       </div>
     `;
@@ -3605,19 +3771,19 @@ function openPaydaysModal() {
 
   const paint = () => {
     content.innerHTML = `
-      <p class="kpi-sub">Indica los días del mes en que recibes ingresos para calcular cuándo pagar cada tarjeta o suscripción.</p>
+      <p class="kpi-sub">Ingresa cuándo cobras para planificar tus pagos.</p>
       <form id="paydaysForm" class="form-stack">
         <div class="form-stack" id="paydaysRowsWrap">
           ${
             draft.length === 0
-              ? `<p class="kpi-sub" style="text-align:center;padding:8px 0">Sin fechas de cobro configuradas.</p>`
+              ? `<p class="kpi-sub" style="text-align:center;padding:8px 0">Sin cobros configurados.</p>`
               : draft
                   .map(
                     (p, i) => `
                   <div class="payday-row" data-payday-idx="${i}">
                     <div class="payday-row-top">
-                      <input type="text" data-pd-label value="${esc(p.label)}" placeholder="Ej. Sueldo quincena" maxlength="40" aria-label="Descripción del cobro" />
-                      <button type="button" class="payday-del-btn" data-pd-del="${i}" aria-label="Quitar cobro">${SVG.trash}</button>
+                      <input type="text" data-pd-label value="${esc(p.label)}" placeholder="Ej. Quincena" maxlength="40" aria-label="Nombre del cobro" />
+                      <button type="button" class="payday-del-btn" data-pd-del="${i}" aria-label="Quitar">${SVG.trash}</button>
                     </div>
                     <div class="payday-row-grid">
                       <label class="field">
@@ -3625,7 +3791,7 @@ function openPaydaysModal() {
                         <input type="number" min="1" max="31" required data-pd-day value="${esc(p.day)}" inputmode="numeric" placeholder="15" />
                       </label>
                       <label class="field">
-                        <span>Monto estimado (S/)</span>
+                        <span>Monto (S/)</span>
                         <input type="number" step="0.01" min="0" data-pd-amount value="${esc(p.amount)}" inputmode="decimal" placeholder="1200" />
                       </label>
                     </div>
@@ -3635,8 +3801,8 @@ function openPaydaysModal() {
                   .join('')
           }
         </div>
-        <button type="button" class="btn btn-ghost btn-full" id="addPaydayRowBtn">+ Agregar fecha de cobro</button>
-        <button type="submit" class="btn btn-ink btn-full" style="min-height:48px">Guardar cobros</button>
+        <button type="button" class="btn btn-ghost btn-full" id="addPaydayRowBtn">+ Agregar cobro</button>
+        <button type="submit" class="btn btn-ink btn-full" style="min-height:48px">Guardar</button>
       </form>
     `;
 
@@ -3671,7 +3837,7 @@ function openPaydaysModal() {
         savePaydays(state, draft, activeUser());
         modal.hidden = true;
         haptic(12);
-        showToast('Fechas de cobro guardadas');
+        showToast('Cobros guardados');
         render();
       };
     }
@@ -3733,8 +3899,12 @@ function openSubModal(subId = null) {
   accSel.value = sub?.accountId || state.accounts[0]?.id || 'debit-main';
 
   const catSel = document.getElementById('subCategory');
-  catSel.innerHTML = CATEGORIES.expense.map((c) => `<option value="${c}">${c}</option>`).join('');
-  catSel.value = sub?.category || 'Servicios / Celular';
+  const subCats =
+    sub?.category && !CATEGORIES.expense.includes(sub.category)
+      ? [sub.category, ...CATEGORIES.expense]
+      : CATEGORIES.expense;
+  catSel.innerHTML = subCats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  catSel.value = sub?.category || 'Servicios';
 
   const activeIcon = sub?.iconKey || 'phone';
   const activeColor = sub?.color || SUB_ICONS[activeIcon]?.color || '#2563eb';
@@ -3791,20 +3961,26 @@ function openSubDetailModal(subId) {
   const acc = state.accounts.find((a) => a.id === sub.accountId);
   const iconObj = SUB_ICONS[sub.iconKey] || SUB_ICONS.custom;
 
+  const hide = !!state.hideBalance;
+  const subAmtLabel = sub.currency === 'USD' ? `$ ${sub.amount.toFixed(2)}` : formatPEN(sub.amount);
+
   titleEl.textContent = sub.name;
   contentEl.innerHTML = `
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:6px 0">
       <div class="sub-row-icon" style="width:52px;height:52px;border-radius:16px;background:${esc(sub.color || iconObj.color)}">${iconObj.svg}</div>
-      <div class="balance-hero tabular" style="font-size:2rem;margin-top:4px">${sub.currency === 'USD' ? `$ ${sub.amount.toFixed(2)}` : formatPEN(sub.amount)}</div>
+      <div class="balance-hero tabular ${hide ? 'balance-masked' : ''}" style="font-size:2rem;margin-top:4px">${maskAmount(subAmtLabel, hide)}</div>
       <div class="kpi-sub">${esc(formatRelativeDueDate(sub.dateISO, sub.isPaid))} · Día ${sub.billingDay}</div>
     </div>
     <div class="wallet-card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;font-size:0.84rem">
-      <div class="list-head"><span class="kpi-sub">Cuenta de cargo</span><strong>${esc(acc ? accountDisplayName(acc) : '—')}</strong></div>
+      <div class="list-head"><span class="kpi-sub">Cuenta</span><strong>${esc(acc ? accountDisplayName(acc) : '—')}</strong></div>
       <div class="list-head"><span class="kpi-sub">Categoría</span><strong>${esc(sub.category)}</strong></div>
       <div class="list-head"><span class="kpi-sub">Estado (${esc(subMonth)})</span><strong class="${sub.isPaid ? 'text-accent' : ''}">${sub.isPaid ? 'Pagado' : 'Pendiente'}</strong></div>
     </div>
     <button type="button" class="btn ${sub.isPaid ? 'btn-ghost' : 'btn-ink'} btn-full" id="subTogglePaidBtn" style="min-height:46px">
-      ${sub.isPaid ? 'Desmarcar como pagado' : `Marcar pagado (${formatPEN(sub.amountPEN)})`}
+      ${sub.isPaid ? 'Marcar pendiente' : `Marcar pagado${hide ? '' : ` (${formatPEN(sub.amountPEN)})`}`}
+    </button>
+    <button type="button" class="btn btn-ghost btn-full" id="subExportIcsBtn">
+      ${SVG.calendar} <span>${sub.isPaid ? 'Recordar próximo (.ics · 48h)' : 'Recordar (.ics · 48h)'}</span>
     </button>
     <div class="form-row">
       <button type="button" class="btn btn-ghost btn-full" id="subEditActionBtn">Editar</button>
@@ -3817,8 +3993,65 @@ function openSubDetailModal(subId) {
     const res = toggleSubscriptionPaid(state, sub.id, subMonth, activeUser());
     modal.hidden = true;
     haptic(12);
-    showToast(res.paid ? `${sub.name} marcado pagado` : 'Pago revertido');
+    showToast(res.paid ? `${sub.name} pagado` : 'Marcado pendiente');
     render();
+  };
+  document.getElementById('subExportIcsBtn').onclick = () => {
+    const todayStr = todayISO();
+    const [ty, tm, td] = todayStr.split('-').map(Number);
+    const todayMid = new Date(ty, tm - 1, td);
+    let targetISO = sub.dateISO;
+    let targetDateObj = null;
+
+    if (sub.isPaid) {
+      // Schedule reminder for the NEXT unpaid billing cycle instead of the already-paid date
+      const [sy, sm] = sub.dateISO.split('-').map(Number);
+      let nextY = sub.cycle === 'yearly' ? sy + 1 : sy;
+      let nextM = sub.cycle === 'yearly' ? sm : sm + 1;
+      if (nextM > 12) {
+        nextY += 1;
+        nextM = 1;
+      }
+      const nextDaysInMonth = new Date(nextY, nextM, 0).getDate();
+      const clampedDay = Math.min(nextDaysInMonth, Math.max(1, Number(sub.billingDay) || 1));
+      targetDateObj = new Date(nextY, nextM - 1, clampedDay);
+      // If viewing an older historical month, advance until >= today
+      while (targetDateObj < todayMid) {
+        if (sub.cycle === 'yearly') nextY += 1;
+        else {
+          nextM += 1;
+          if (nextM > 12) {
+            nextY += 1;
+            nextM = 1;
+          }
+        }
+        const dim = new Date(nextY, nextM, 0).getDate();
+        targetDateObj = new Date(nextY, nextM - 1, Math.min(dim, Math.max(1, Number(sub.billingDay) || 1)));
+      }
+      targetISO = `${targetDateObj.getFullYear()}-${String(targetDateObj.getMonth() + 1).padStart(2, '0')}-${String(targetDateObj.getDate()).padStart(2, '0')}`;
+    } else {
+      const [sy, sm, sd] = sub.dateISO.split('-').map(Number);
+      targetDateObj = new Date(sy, sm - 1, sd);
+    }
+
+    const diffDays = Math.round((targetDateObj - todayMid) / 86400000);
+    const slug = String(sub.name || 'pago').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'pago';
+    exportRadarICS(
+      [
+        {
+          id: sub.id,
+          kind: 'subscription',
+          name: sub.name,
+          amount: sub.amountPEN,
+          dueDateISO: targetISO,
+          hasDueDay: true,
+          daysUntilDue: diffDays,
+          advice: `Cargo en ${acc ? accountDisplayName(acc) : 'tu cuenta'}`,
+          adviceMasked: 'Pago fijo programado'
+        }
+      ],
+      `mi-wallet-${slug}.ics`
+    );
   };
   document.getElementById('subEditActionBtn').onclick = () => {
     modal.hidden = true;
@@ -3862,10 +4095,21 @@ if ('serviceWorker' in navigator) {
     refreshing = true;
     window.location.reload();
   });
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data?.type === 'OPEN_RADAR' && session) {
+      switchView('cards');
+    }
+  });
   navigator.serviceWorker
     .register('./sw.js', { updateViaCache: 'none' })
     .then((reg) => reg.update().catch(() => {}))
     .catch(() => {});
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    checkAndNotifyRadarAlerts({ silent: true });
+  }
+});
 
 bootApp();

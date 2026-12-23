@@ -78,14 +78,14 @@ export async function loginUser(usernameInput, secretInput, remember = true) {
   const users = await ensureUsersInitialized();
   const user = users.find((u) => u.username === cleanUser);
   if (!user) {
-    return { ok: false, error: 'Usuario no encontrado' };
+    return { ok: false, error: 'Usuario no existe' };
   }
   if (user.active === false) {
-    return { ok: false, error: 'Cuenta congelada por Admin' };
+    return { ok: false, error: 'Cuenta bloqueada' };
   }
   const candidateHash = await hashSecret(secretInput);
   if (candidateHash !== user.passwordHash) {
-    return { ok: false, error: 'Credenciales incorrectas' };
+    return { ok: false, error: 'Clave incorrecta' };
   }
 
   const session = {
@@ -110,33 +110,33 @@ export function normalizeUsername(raw) {
 
 export function isUsernameAvailable(raw) {
   const clean = normalizeUsername(raw);
-  if (clean.length < 3) return { clean, valid: false, available: false, reason: 'Mínimo 3 caracteres' };
+  if (clean.length < 3) return { clean, valid: false, available: false, reason: 'Mín. 3 caracteres' };
   const users = getUsers();
   const exists = users.some((u) => u.username === clean);
   return {
     clean,
     valid: true,
     available: !exists,
-    reason: exists ? 'Usuario ya registrado' : 'Disponible'
+    reason: exists ? 'En uso' : 'Disponible'
   };
 }
 
 export async function registerUser({ username, displayName, secret, initialBalance = 0, remember = true }) {
   const clean = normalizeUsername(username);
   if (clean.length < 3) {
-    return { ok: false, error: 'El usuario debe tener al menos 3 caracteres.' };
+    return { ok: false, error: 'Usuario: mín. 3 caracteres.' };
   }
   const cleanName = String(displayName || '').trim();
   if (cleanName.length < 2) {
-    return { ok: false, error: 'Ingresa tu nombre completo.' };
+    return { ok: false, error: 'Escribe tu nombre.' };
   }
   if (!secret || String(secret).length < 4) {
-    return { ok: false, error: 'La contraseña debe tener al menos 4 caracteres.' };
+    return { ok: false, error: 'Clave: mín. 4 caracteres.' };
   }
 
   const users = await ensureUsersInitialized();
   if (users.some((u) => u.username === clean)) {
-    return { ok: false, error: `El usuario @${clean} ya está en uso.` };
+    return { ok: false, error: `@${clean} ya existe.` };
   }
 
   const passwordHash = await hashSecret(secret);
@@ -173,7 +173,7 @@ export function logoutUser() {
 
 export async function createUserByAdmin(adminSession, { username, displayName, secret, role = 'user', initialBalance = 0 }) {
   if (!adminSession || adminSession.role !== 'admin') {
-    throw new Error('Solo un administrador puede crear usuarios.');
+    throw new Error('Solo un admin puede crear cuentas.');
   }
   const clean = String(username || '')
     .trim()
@@ -182,15 +182,15 @@ export async function createUserByAdmin(adminSession, { username, displayName, s
     .replace(/[^a-z0-9_.-]/g, '');
 
   if (clean.length < 3) {
-    throw new Error('El usuario debe tener al menos 3 caracteres válidos.');
+    throw new Error('Usuario: mín. 3 caracteres.');
   }
   if (!secret || String(secret).length < 4) {
-    throw new Error('La clave o PIN debe tener mínimo 4 caracteres.');
+    throw new Error('Clave: mín. 4 caracteres.');
   }
 
   const users = await ensureUsersInitialized();
   if (users.some((u) => u.username === clean)) {
-    throw new Error(`El usuario @${clean} ya existe.`);
+    throw new Error(`@${clean} ya existe.`);
   }
 
   const passwordHash = await hashSecret(secret);
@@ -212,11 +212,11 @@ export async function createUserByAdmin(adminSession, { username, displayName, s
 
 export async function updatePassword(username, newSecret) {
   if (!newSecret || String(newSecret).length < 4) {
-    throw new Error('La nueva clave debe tener mínimo 4 caracteres.');
+    throw new Error('Clave: mín. 4 caracteres.');
   }
   const users = await ensureUsersInitialized();
   const user = users.find((u) => u.username === username);
-  if (!user) throw new Error('Usuario no encontrado.');
+  if (!user) throw new Error('Usuario no existe.');
   user.passwordHash = await hashSecret(newSecret);
   user.isDefaultSecret = false;
   saveUsers(users);
