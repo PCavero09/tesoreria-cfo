@@ -10,7 +10,7 @@ import {
   registerUser,
   toggleUserActive,
   updatePassword
-} from './auth.js?v=20';
+} from './auth.js?v=21';
 
 import {
   BANKS,
@@ -23,7 +23,7 @@ import {
   getWalletStats,
   isOperating,
   parseWalletMessage
-} from './peru.js?v=20';
+} from './peru.js?v=21';
 
 import {
   USD_RATE_EST,
@@ -36,9 +36,11 @@ import {
   deleteTransaction,
   evaluatePurchase,
   formatMoney,
+  getCashFlowForecast,
   getCategoriesFor,
   getCfoBriefing,
   getDueRadarAlerts,
+  getIncomeSplitPlan,
   getMetrics,
   getMonthlySnapshot,
   getPaymentRadar,
@@ -56,7 +58,7 @@ import {
   deleteSubscription,
   toggleSubscriptionPaid,
   getSubscriptionsForMonth
-} from './store.js?v=20';
+} from './store.js?v=21';
 
 let session = null;
 let state = createInitialState();
@@ -72,6 +74,9 @@ let subFlipDir = '';
 let subSortBy = 'date';
 let radarShowAll = false;
 let catTab = 'expense';
+let selectedSplitPaydayId = null;
+let selectedFcIdx = null;
+let lastForecast = null;
 
 const ACCENT_OPTIONS = [
   { id: 'blue', label: 'Azul' },
@@ -124,6 +129,9 @@ function resetFiltersForUserSwitch() {
   txChannelFilter = 'all';
   txSearchQuery = '';
   radarShowAll = false;
+  selectedSplitPaydayId = null;
+  selectedFcIdx = null;
+  lastForecast = null;
   saveFilters();
 }
 
@@ -878,7 +886,8 @@ function switchView(view) {
 function renderBulletGraph({ title, valueLabel, fillPct, targetPct, safeZonePct = 30, color, leftLegend, rightLegend }) {
   const clampedFill = Math.max(0, Math.min(100, fillPct));
   const clampedTarget = Math.max(0, Math.min(100, targetPct));
-  const maskClass = state.hideBalance ? 'balance-masked' : '';
+  const alreadyMasked = String(valueLabel || '').includes('••••');
+  const maskClass = state.hideBalance && !alreadyMasked ? 'balance-masked' : '';
   return `
     <div class="bullet-wrap">
       <div class="bullet-head">
@@ -898,80 +907,238 @@ function renderBulletGraph({ title, valueLabel, fillPct, targetPct, safeZonePct 
   `;
 }
 
-function renderCashFlowChart(m) {
-  const today = new Date();
-  const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const paydays = (Array.isArray(state.paydays) ? state.paydays : [])
-    .filter((p) => Number(p.day) >= 1 && Number(p.day) <= 31 && Number(p.amount) > 0)
-    .map((p) => {
-      let cand = new Date(todayMid.getFullYear(), todayMid.getMonth(), Math.min(new Date(todayMid.getFullYear(), todayMid.getMonth() + 1, 0).getDate(), Math.round(Number(p.day))));
-      if (cand <= todayMid) {
-        const dim = new Date(todayMid.getFullYear(), todayMid.getMonth() + 2, 0).getDate();
-        cand = new Date(todayMid.getFullYear(), todayMid.getMonth() + 1, Math.min(dim, Math.round(Number(p.day))));
-      }
-      return { offset: Math.round((cand - todayMid) / 86400000), amount: Number(p.amount) };
-    });
+function buildSmoothSvgPath(coords, minY, maxY) {
+  if (!coords.length) return '';
+  if (coords.length === 1) return `M ${coords[0].x.toFixed(1)},${coords[0].y.toFixed(1)}`;
+  const clamp = (v) => Math.max(minY, Math.min(maxY, v));
+  let d = `M ${coords[0].x.toFixed(1)},${coords[0].y.toFixed(1)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const p0 = coords[Math.max(0, i - 1)];
+    const p1 = coords[i];
+    const p2 = coords[i + 1];
+    const p3 = coords[Math.min(coords.length - 1, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = clamp(p1.y + (p2.y - p0.y) / 6);
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = clamp(p2.y - (p3.y - p1.y) / 6);
+    d += ` C ${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
 
-  const offsets = [0, 5, 10, 15, 20, 25, 30];
-  let running = m.mainLiquid;
-  let debtApplied = false;
-  const appliedPaydays = new Set();
-  const points = offsets.map((off) => {
-    const dt = new Date(todayMid);
-    dt.setDate(todayMid.getDate() + off);
-    if (off >= 5 && !debtApplied && m.urgentDecDebt > 0) {
-      running = Math.max(0, running - m.urgentDecDebt);
-      debtApplied = true;
-    }
-    paydays.forEach((p, idx) => {
-      if (!appliedPaydays.has(idx) && p.offset <= off) {
-        running += p.amount;
-        appliedPaydays.add(idx);
-      }
-    });
-    const label = dt.toLocaleDateString('es-PE', { day: '2-digit', month: 'short' }).replace('.', '');
-    return { label, val: running };
-  });
+function formatFcShortDate(iso) {
+  if (!iso || typeof iso !== 'string') return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(y, m - 1, d).toLocaleDateString('es-PE', { day: 'numeric', month: 'short' }).replace('.', '');
+}
 
-  const w = 620;
-  const h = 165;
-  const padX = 36;
-  const padY = 22;
-  const maxVal = Math.max(...points.map((p) => p.val), 500);
-  const stepX = (w - padX * 2) / (points.length - 1);
-  const sym = curSym();
+function renderFcScrubInner(fc, activeIdx) {
+  const pt = fc.points[activeIdx] || fc.points[0];
+  if (!pt) return '';
+  const hide = !!state.hideBalance;
+  const dateLbl = pt.idx === 0 ? `Hoy · ${pt.label || formatFcShortDate(pt.dateISO)}` : (pt.label || formatFcShortDate(pt.dateISO));
+  const evs = Array.isArray(pt.events) ? pt.events : [];
+  const evSummary = evs.length
+    ? evs.map((e) => String(e.label || '').replace(/^Tarjeta\s+/i, '').trim()).filter(Boolean).slice(0, 2).join(', ')
+    : 'Sin movimientos';
+  const deltaNum = Number(pt.delta) || 0;
+  const deltaText =
+    deltaNum === 0
+      ? ''
+      : hide
+      ? maskFmt(Math.abs(deltaNum))
+      : `${deltaNum > 0 ? '+' : '-'}${fmt(Math.abs(deltaNum))}`;
+  const deltaCls = deltaNum > 0 ? 'text-accent' : deltaNum < 0 ? 'text-danger' : '';
 
+  return `
+    <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+      <strong>${esc(dateLbl)}</strong>
+      <span style="opacity:0.5">·</span>
+      <span style="overflow:hidden;text-overflow:ellipsis">${esc(evSummary)}</span>
+    </span>
+    <span style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0">
+      ${deltaText ? `<span class="${deltaCls} tabular" style="font-weight:600">${deltaText}</span>` : ''}
+      <span class="tabular" style="font-weight:700">${maskFmt(pt.balance)}</span>
+    </span>
+  `;
+}
+
+function renderCashFlowForecast() {
+  const fc = getCashFlowForecast(state, 30);
+  lastForecast = fc;
+  const hide = !!state.hideBalance;
+  const points = Array.isArray(fc.points) && fc.points.length ? fc.points : [{ idx: 0, dateISO: todayISO(), label: 'Hoy', balance: fc.startCash || 0, delta: 0, events: [] }];
+  const keyEvents = Array.isArray(fc.keyEvents) ? fc.keyEvents : [];
+
+  const validSelected =
+    selectedFcIdx !== null && points.some((p) => p.idx === selectedFcIdx)
+      ? selectedFcIdx
+      : keyEvents.length > 0
+      ? keyEvents[0].idx
+      : 0;
+
+  const netDelta = Number(fc.netDelta) || 0;
+  const deltaTone = netDelta >= 0 ? 'up' : 'down';
+  const deltaPillText = hide
+    ? maskFmt(Math.abs(netDelta))
+    : `${netDelta >= 0 ? '+' : '-'}${fmt(Math.abs(netDelta))}`;
+
+  const w = 360;
+  const h = 132;
+  const padL = 10;
+  const padR = 10;
+  const padT = 18;
+  const padB = 26;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const baseY = padT + plotH;
+
+  const vals = points.map((p) => Number(p.balance) || 0);
+  const rawMin = Math.min(...vals);
+  const rawMax = Math.max(...vals);
+  const span = rawMax - rawMin;
+  const yMin = span < 1 ? Math.max(0, rawMin - Math.max(100, Math.abs(rawMin) * 0.12)) : rawMin - span * 0.14;
+  const yMax = span < 1 ? rawMax + Math.max(100, Math.abs(rawMax) * 0.12) : rawMax + span * 0.16;
+  const yRange = Math.max(1, yMax - yMin);
+
+  const stepX = points.length > 1 ? plotW / (points.length - 1) : 0;
   const coords = points.map((p, i) => {
-    const x = padX + i * stepX;
-    const y = h - padY - (p.val / maxVal) * (h - padY * 2);
+    const x = padL + i * stepX;
+    const y = padT + plotH - (((Number(p.balance) || 0) - yMin) / yRange) * plotH;
     return { ...p, x, y };
   });
 
-  const polyline = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
-  const area = `${padX},${h - padY} ${polyline} ${coords[coords.length - 1].x.toFixed(1)},${h - padY}`;
+  const linePath = buildSmoothSvgPath(coords, padT - 4, baseY + 2);
+  const lastC = coords[coords.length - 1];
+  const firstC = coords[0];
+  const areaPath = `${linePath} L ${lastC.x.toFixed(1)},${baseY.toFixed(1)} L ${firstC.x.toFixed(1)},${baseY.toFixed(1)} Z`;
+
+  const midIdx = Math.floor((coords.length - 1) / 2);
+  const ticks = [
+    { x: firstC.x, anchor: 'start', text: firstC.idx === 0 ? 'Hoy' : firstC.label || formatFcShortDate(firstC.dateISO) },
+    { x: coords[midIdx].x, anchor: 'middle', text: coords[midIdx].label || formatFcShortDate(coords[midIdx].dateISO) },
+    { x: lastC.x, anchor: 'end', text: lastC.label || formatFcShortDate(lastC.dateISO) }
+  ];
+
+  const activeCoord = coords.find((c) => c.idx === validSelected) || coords[0];
+
+  const eventDots = coords
+    .map((c) => {
+      const evs = Array.isArray(c.events) ? c.events : [];
+      if (!evs.length) return '';
+      const hasIn = evs.some((e) => e.kind === 'in');
+      const hasOut = evs.some((e) => e.kind === 'out');
+      const dotColor = hasIn && !hasOut ? 'var(--accent)' : hasOut && !hasIn ? 'var(--danger)' : (Number(c.delta) >= 0 ? 'var(--accent)' : 'var(--danger)');
+      return `<circle class="fc-dot" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3.6" fill="${dotColor}" stroke="var(--surface-solid)" stroke-width="1.6" />`;
+    })
+    .join('');
+
+  const hitW = points.length > 1 ? stepX : plotW;
+  const hitBands = coords
+    .map((c, i) => {
+      const rx = i === 0 ? 0 : c.x - hitW / 2;
+      const rw = i === 0 || i === coords.length - 1 ? hitW / 2 + (i === 0 ? padL : padR) : hitW;
+      return `<rect class="fc-hit" x="${Math.max(0, rx).toFixed(1)}" y="0" width="${rw.toFixed(1)}" height="${baseY + 4}" data-fc-idx="${c.idx}" data-fc-x="${c.x.toFixed(1)}" data-fc-y="${c.y.toFixed(1)}" aria-label="${esc(c.label || c.dateISO)}" />`;
+    })
+    .join('');
+
+  const eventsRow = keyEvents.length
+    ? `<div class="fc-events-row">
+        ${keyEvents
+          .map((ev) => {
+            const sign = ev.kind === 'in' ? '+' : '-';
+            const shortName = String(ev.label || '').replace(/^Tarjeta\s+/i, '').trim();
+            const isActive = ev.idx === validSelected;
+            return `<button type="button" class="fc-event-chip ${ev.kind} ${isActive ? 'active' : ''}" data-fc-idx="${ev.idx}">${sign}${esc(ev.shortDate || formatFcShortDate(ev.dateISO))} ${esc(shortName)}</button>`;
+          })
+          .join('')}
+       </div>`
+    : `<div class="fc-events-row"><span class="kpi-sub">Sin cobros ni vencimientos en los próximos 30 días.</span></div>`;
 
   return `
-    <svg viewBox="0 0 ${w} ${h}" class="svg-chart" role="img" aria-label="Proyección">
-      <defs>
-        <linearGradient id="cfGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.24"/>
-          <stop offset="100%" stop-color="var(--primary)" stop-opacity="0.01"/>
-        </linearGradient>
-      </defs>
-      <line x1="${padX}" y1="${h - padY}" x2="${w - padX}" y2="${h - padY}" stroke="var(--chart-grid)" />
-      <polygon points="${area}" fill="url(#cfGrad)" />
-      <polyline points="${polyline}" fill="none" stroke="var(--primary)" stroke-width="2.6" stroke-linejoin="round" class="chart-line-anim" />
-      ${coords
-        .map(
-          (c) => `
-        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.2" fill="var(--accent)" stroke="var(--surface-solid)" stroke-width="1.6" />
-        <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="var(--chart-label)" font-size="9.5" font-weight="600">${sym}${Math.round(c.val)}</text>
-        <text x="${c.x.toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="var(--text-muted)" font-size="9.5">${c.label}</text>
-      `
-        )
-        .join('')}
-    </svg>
+    <div class="card fc-card" id="fcCard">
+      <div class="fc-head">
+        <h3 class="card-title">Tu dinero en 30 días</h3>
+        <span class="fc-delta-pill ${deltaTone} tabular">${deltaPillText}</span>
+      </div>
+
+      <div class="fc-stats-row">
+        <div class="fc-stat">
+          <span class="fc-stat-label">Hoy</span>
+          <span class="fc-stat-val tabular">${maskFmt(fc.startCash)}</span>
+        </div>
+        <div class="fc-stat">
+          <span class="fc-stat-label">Mínimo</span>
+          <span class="fc-stat-val tabular ${Number(fc.minPoint?.balance) < 0 ? 'text-danger' : ''}">${maskFmt(fc.minPoint?.balance ?? fc.startCash)}</span>
+        </div>
+        <div class="fc-stat">
+          <span class="fc-stat-label">En 30 días</span>
+          <span class="fc-stat-val tabular">${maskFmt(fc.endCash)}</span>
+        </div>
+      </div>
+
+      <div class="fc-chart-wrap">
+        <svg viewBox="0 0 ${w} ${h}" class="fc-svg" role="img" aria-label="Proyección de dinero en 30 días">
+          <defs>
+            <linearGradient id="fcAreaGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.22"/>
+              <stop offset="100%" stop-color="var(--primary)" stop-opacity="0.01"/>
+            </linearGradient>
+          </defs>
+          <line x1="${padL}" y1="${padT + plotH * 0.5}" x2="${w - padR}" y2="${padT + plotH * 0.5}" stroke="var(--chart-grid)" stroke-dasharray="3 4" />
+          <line x1="${padL}" y1="${baseY}" x2="${w - padR}" y2="${baseY}" stroke="var(--chart-grid)" stroke-dasharray="3 3" />
+          <path d="${areaPath}" fill="url(#fcAreaGrad)" class="fc-area" />
+          <path d="${linePath}" pathLength="1" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" class="fc-line" />
+          <line id="fcCrosshair" class="fc-crosshair" x1="${activeCoord.x.toFixed(1)}" y1="${padT - 4}" x2="${activeCoord.x.toFixed(1)}" y2="${baseY}" stroke="var(--primary)" stroke-dasharray="2 3" stroke-opacity="0.55" />
+          ${eventDots}
+          <circle id="fcActiveRing" cx="${activeCoord.x.toFixed(1)}" cy="${activeCoord.y.toFixed(1)}" r="6.5" fill="var(--primary)" fill-opacity="0.18" stroke="var(--primary)" stroke-width="2" />
+          ${ticks
+            .map(
+              (t) => `<text x="${t.x.toFixed(1)}" y="${h - 7}" text-anchor="${t.anchor}" fill="var(--text-muted)" font-size="9.5" font-weight="500">${esc(t.text)}</text>`
+            )
+            .join('')}
+          ${hitBands}
+        </svg>
+      </div>
+
+      <div class="fc-scrub-pill" id="fcScrubPill" role="status" aria-live="polite">
+        ${renderFcScrubInner(fc, validSelected)}
+      </div>
+
+      ${eventsRow}
+    </div>
   `;
+}
+
+function updateForecastSelection(idx) {
+  if (!lastForecast || !Array.isArray(lastForecast.points)) return;
+  const targetIdx = Number(idx);
+  if (!lastForecast.points.some((p) => p.idx === targetIdx)) return;
+  selectedFcIdx = targetIdx;
+
+  const pill = document.getElementById('fcScrubPill');
+  if (pill) pill.innerHTML = renderFcScrubInner(lastForecast, targetIdx);
+
+  const hit = document.querySelector(`rect[data-fc-idx="${targetIdx}"]`);
+  const crosshair = document.getElementById('fcCrosshair');
+  const ring = document.getElementById('fcActiveRing');
+  if (hit) {
+    const x = hit.dataset.fcX;
+    const y = hit.dataset.fcY;
+    if (crosshair && x) {
+      crosshair.setAttribute('x1', x);
+      crosshair.setAttribute('x2', x);
+    }
+    if (ring && x && y) {
+      ring.setAttribute('cx', x);
+      ring.setAttribute('cy', y);
+    }
+  }
+
+  document.querySelectorAll('.fc-event-chip').forEach((chip) => {
+    chip.classList.toggle('active', Number(chip.dataset.fcIdx) === targetIdx);
+  });
 }
 
 function render28DayHeatmap(dailyCap) {
@@ -1464,15 +1631,7 @@ function renderDashboard() {
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Proyección</h3>
-          <span class="badge badge-accent">Estimada</span>
-        </div>
-        <div class="chart-wrap">
-          ${renderCashFlowChart(m)}
-        </div>
-      </div>
+      ${renderCashFlowForecast()}
     </section>
   `;
 }
@@ -2194,7 +2353,204 @@ function renderSubscriptions() {
   `;
 }
 
-// ---------- VIEW 4: AUDITOR CFO ----------
+// ---------- VIEW 4: ASESOR (CFO) ----------
+
+function getSortedPaydays() {
+  const list = Array.isArray(state.paydays) ? state.paydays : [];
+  return list
+    .filter((p) => Number.isFinite(Number(p.day)) && Number(p.day) >= 1 && Number(p.day) <= 31)
+    .map((p, idx) => ({
+      ...p,
+      id: p.id ? String(p.id) : `pay-${p.day}-${idx}`,
+      day: Math.min(31, Math.max(1, Math.round(Number(p.day)))),
+      amount: Math.max(0, Number(p.amount) || 0),
+      label: String(p.label || `Cobro día ${p.day}`).trim()
+    }))
+    .sort((a, b) => a.day - b.day);
+}
+
+function getNextUpcomingPayday(paydays) {
+  if (!paydays.length) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let best = paydays[0];
+  let bestDiff = 999;
+  paydays.forEach((p) => {
+    const dimThis = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+    let cand = new Date(today.getFullYear(), today.getMonth(), Math.min(dimThis, p.day));
+    if (cand < today) {
+      const dimNext = new Date(today.getFullYear(), today.getMonth() + 2, 0).getDate();
+      cand = new Date(today.getFullYear(), today.getMonth() + 1, Math.min(dimNext, p.day));
+    }
+    const diff = Math.round((cand - today) / 86400000);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = p;
+    }
+  });
+  return best;
+}
+
+function buildSplitViewData(plan) {
+  const bills = Array.isArray(plan?.billItems) ? plan.billItems : [];
+  const pct = plan?.pct || { bills: 0, essentials: 50, emergency: 20, free: 30 };
+  if (plan?.mode === 'obligations') {
+    const covered = bills
+      .map((b) => String(b.name || b.label || '').replace(/^Tarjeta\s+/i, '').trim())
+      .filter(Boolean)
+      .slice(0, 4)
+      .join(', ');
+    return {
+      coveredText: covered ? `Cubre: ${covered}` : '',
+      segments: [
+        { key: 's1', label: 'Pagos y tarjetas', pct: Number(pct.bills) || 0, amount: Number(plan.bills) || 0, color: 'var(--primary)' },
+        { key: 's2', label: 'Ahorro emergencia', pct: Number(pct.emergency) || 0, amount: Number(plan.emergency) || 0, color: 'var(--warn)' },
+        { key: 's3', label: 'Disponible', pct: Number(pct.free) || 0, amount: Number(plan.free) || 0, color: 'var(--accent)' }
+      ]
+    };
+  }
+  return {
+    coveredText: 'Regla 50 / 20 / 30 sin vencimientos cercanos',
+    segments: [
+      { key: 's1', label: 'Esenciales', pct: Number(pct.essentials) || 0, amount: Number(plan.essentials) || 0, color: 'var(--primary)' },
+      { key: 's2', label: 'Ahorro emergencia', pct: Number(pct.emergency) || 0, amount: Number(plan.emergency) || 0, color: 'var(--warn)' },
+      { key: 's3', label: 'Libre', pct: Number(pct.free) || 0, amount: Number(plan.free) || 0, color: 'var(--accent)' }
+    ]
+  };
+}
+
+function renderSplitRowsAndMeta(data, hide) {
+  const mask = (v) => maskAmount(fmt(v), hide, state);
+  return `
+    ${data.coveredText ? `<p class="kpi-sub" style="margin:4px 0 6px">${esc(data.coveredText)}</p>` : ''}
+    <div class="split-rows">
+      ${data.segments
+        .map(
+          (seg) => `
+        <div class="split-row">
+          <span style="display:inline-flex;align-items:center;gap:8px;min-width:0">
+            <span class="split-dot" style="background:${seg.color}"></span>
+            <span style="font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(seg.label)}</span>
+            <span class="kpi-sub tabular" style="flex-shrink:0">${seg.pct}%</span>
+          </span>
+          <span class="split-amt tabular">${mask(seg.amount)}</span>
+        </div>`
+        )
+        .join('')}
+    </div>
+  `;
+}
+
+function renderIncomeSplitCard(hide) {
+  const paydays = getSortedPaydays();
+  if (paydays.length === 0) {
+    return `
+      <section class="card" id="incomeSplitCard">
+        <div class="card-header">
+          <h3 class="card-title">¿Cómo usar tu próximo cobro?</h3>
+          <span class="badge badge-neutral">Plan</span>
+        </div>
+        <p class="kpi-sub" style="margin-bottom:12px">Agrega tus días de cobro para repartir tu ingreso automáticamente según tus pagos.</p>
+        <button type="button" class="btn btn-ink btn-sm btn-full" id="openPaydaysFromCfo">Configurar mis cobros</button>
+      </section>
+    `;
+  }
+
+  let activePayday = paydays.find((p) => p.id === selectedSplitPaydayId);
+  if (!activePayday) {
+    activePayday = getNextUpcomingPayday(paydays) || paydays[0];
+    selectedSplitPaydayId = activePayday.id;
+  }
+
+  const plan = getIncomeSplitPlan(state, activePayday);
+  const data = buildSplitViewData(plan);
+  const mask = (v) => maskAmount(fmt(v), hide, state);
+
+  return `
+    <section class="card" id="incomeSplitCard">
+      <div class="card-header">
+        <h3 class="card-title">¿Cómo usar tu próximo cobro?</h3>
+        <span class="badge badge-accent tabular" id="splitTotalBadge">${plan.total > 0 ? mask(plan.total) : 'Sin monto'}</span>
+      </div>
+
+      ${
+        paydays.length > 1
+          ? `<div class="split-tabs" role="tablist" aria-label="Elegir cobro">
+              ${paydays
+                .map(
+                  (p) =>
+                    `<button type="button" role="tab" aria-selected="${p.id === activePayday.id}" class="split-tab ${p.id === activePayday.id ? 'active' : ''}" data-split-payday="${esc(p.id)}">Día ${p.day}</button>`
+                )
+                .join('')}
+             </div>`
+          : `<div class="kpi-sub" style="margin-bottom:10px;font-weight:600">Día ${activePayday.day} · ${esc(activePayday.label)}</div>`
+      }
+
+      <div class="split-bar-track" aria-hidden="true">
+        ${data.segments
+          .map(
+            (seg, i) =>
+              `<div class="split-bar-seg" data-split-seg="${i}" style="flex-grow:${Math.max(0, seg.pct)};background:${seg.color};opacity:${seg.pct > 0 ? 1 : 0}"></div>`
+          )
+          .join('')}
+      </div>
+
+      <div id="splitDynamicBody">
+        ${
+          plan.total > 0
+            ? renderSplitRowsAndMeta(data, hide)
+            : `<p class="kpi-sub" style="margin-top:10px">Agrega el monto estimado a "${esc(activePayday.label)}" para calcular el reparto.</p>`
+        }
+      </div>
+
+      <div class="split-actions">
+        <button type="button" class="btn btn-ink btn-sm" id="regSplitPaydayBtn" data-payday-id="${esc(activePayday.id)}">Registrar cobro</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="editSplitPaydaysBtn">Editar</button>
+      </div>
+    </section>
+  `;
+}
+
+function updateIncomeSplitCard(paydayId) {
+  const paydays = getSortedPaydays();
+  const activePayday = paydays.find((p) => p.id === paydayId);
+  if (!activePayday) return;
+  selectedSplitPaydayId = activePayday.id;
+
+  const hide = !!state.hideBalance;
+  const plan = getIncomeSplitPlan(state, activePayday);
+  const data = buildSplitViewData(plan);
+  const mask = (v) => maskAmount(fmt(v), hide, state);
+
+  document.querySelectorAll('.split-tab').forEach((btn) => {
+    const active = btn.dataset.splitPayday === activePayday.id;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  const badge = document.getElementById('splitTotalBadge');
+  if (badge) badge.textContent = plan.total > 0 ? mask(plan.total) : 'Sin monto';
+
+  data.segments.forEach((seg, i) => {
+    const el = document.querySelector(`[data-split-seg="${i}"]`);
+    if (el) {
+      el.style.flexGrow = String(Math.max(0, seg.pct));
+      el.style.background = seg.color;
+      el.style.opacity = seg.pct > 0 ? '1' : '0';
+    }
+  });
+
+  const body = document.getElementById('splitDynamicBody');
+  if (body) {
+    body.innerHTML =
+      plan.total > 0
+        ? renderSplitRowsAndMeta(data, hide)
+        : `<p class="kpi-sub" style="margin-top:10px">Agrega el monto estimado a "${esc(activePayday.label)}" para calcular el reparto.</p>`;
+  }
+
+  const regBtn = document.getElementById('regSplitPaydayBtn');
+  if (regBtn) regBtn.dataset.paydayId = activePayday.id;
+}
 
 function renderCFO() {
   const m = getMetrics(state);
@@ -2206,7 +2562,6 @@ function renderCFO() {
   const initialSim = 80;
   const simRes = evaluatePurchase(state, 'Simulación', initialSim);
   const dailyRef = Number(state.dailyWorkRef) || 0;
-  const paydays = Array.isArray(state.paydays) ? [...state.paydays].sort((a, b) => a.day - b.day) : [];
   const liquidateCards = state.accounts
     .filter((a) => a.kind === 'credit' && a.strategy === 'liquidate')
     .sort((a, b) => (a.dueDay || 31) - (b.dueDay || 31));
@@ -2236,116 +2591,109 @@ function renderCFO() {
            <span class="badge badge-warn">Sin crédito</span>
          </div>`;
 
-  const paydaysHtml =
-    paydays.length === 0
-      ? `<p class="kpi-sub" style="margin-bottom:10px">Configura tus fechas de cobro para repartir tu ingreso automáticamente.</p>
-         <button type="button" class="btn btn-ink btn-sm btn-full" id="cfoOpenPaydaysBtn">Configurar Mis cobros</button>`
-      : `<div class="list-stack">
-           ${paydays
-             .map(
-               (p, i) =>
-                 `<button type="button" class="btn btn-ghost" data-payday-idx="${i}">Día ${p.day} · ${esc(p.label)}${Number(p.amount) > 0 ? ` · ${mask(p.amount)}` : ''}</button>`
-             )
-             .join('')}
-           <button type="button" class="btn btn-sm btn-ghost" id="cfoOpenPaydaysBtn">Editar Mis cobros</button>
-         </div>`;
+  const ioShortName = m.ioCard ? m.ioCard.name.replace(/^Tarjeta\s+/i, '') : '';
 
   return `
-    <section class="hero-balance" style="padding-top:4px">
-      <span class="hero-label">Tope de hoy</span>
-      <div class="hero-amount text-primary tabular ${hide ? 'balance-masked' : ''}" ${hide ? '' : `data-count-to="${m.dailySafeCap}"`}>${mask(m.dailySafeCap)}</div>
-      <div class="hero-sub-pills">
-        <span class="badge badge-neutral">${m.daysToPayday}d al cobro</span>
-        <span class="badge badge-accent">Reserva: ${mask(m.fixedReserve)}</span>
-        <span class="badge badge-primary">Ahorro: +${fmt(estSaved)}/mes</span>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">Ahorro en intereses</h3>
-        <span class="badge badge-accent">${m.liquidateDebtPEN > 0 ? `${fmt(m.liquidateDebtPEN)} por cerrar` : 'Sin deudas'}</span>
-      </div>
-      <div class="list-head" style="margin-bottom:4px">
-        <span class="kpi-sub">Mínimo (6m): ${fmt(estMinCost6m)}</span>
-        <span class="kpi-sub text-accent">Total: ${sym} 0.00</span>
-      </div>
-      <div class="tcea-compare-bar">
-        <div style="width:${m.liquidateDebtPEN > 0 ? 78 : 0}%;background:var(--danger)"></div>
-        <div style="width:${m.liquidateDebtPEN > 0 ? 22 : 100}%;background:var(--accent)"></div>
-      </div>
-    </section>
-
-    ${
-      m.ioCard
-        ? `<section class="card">
-            ${renderBulletGraph({
-              title: `${esc(m.ioCard.name)} (30%)`,
-              valueLabel: `${mask(m.ioCard.balance)} / ${mask(m.ioCard.limit)}`,
-              fillPct: m.ioUtilPct,
-              targetPct: 30,
-              safeZonePct: 30,
-              color: m.ioUtilPct > 30 ? 'var(--danger)' : 'var(--accent)',
-              leftLegend: `Meta ≤ ${mask(m.ioMaxAllowed)}`,
-              rightLegend: 'Paga total cada mes'
-            })}
-          </section>`
-        : ''
-    }
-
-    <section class="grid-2">
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">¿Puedo comprarlo?</h3>
-          ${
-            dailyRef > 0
-              ? `<span class="badge badge-primary">1 día = ${fmt(dailyRef)}</span>`
-              : `<span class="badge badge-neutral">${state.currency || 'PEN'}</span>`
-          }
+    <div class="cfo-stage">
+      <section class="hero-balance" style="padding-top:4px">
+        <span class="hero-label">Puedes gastar hoy</span>
+        ${
+          hide
+            ? `<div class="hero-amount text-primary tabular asesor-hero-masked">${mask(m.dailySafeCap)}</div>`
+            : `<div class="hero-amount text-primary tabular" data-count-to="${m.dailySafeCap}">${fmt(m.dailySafeCap)}</div>`
+        }
+        <div class="hero-sub-pills">
+          <span class="badge badge-neutral">${m.daysToPayday}d al cobro</span>
+          <span class="badge badge-accent">Reservado: ${mask(m.fixedReserve)}</span>
+          <span class="badge badge-primary">Ahorras/mes: ${hide ? mask(estSaved) : `+${fmt(estSaved)}`}</span>
         </div>
+      </section>
 
-        <div style="text-align:center;padding:6px 0">
-          <div class="mono" id="simLiveAmount" style="font-size:2.1rem;font-weight:700">${fmt(initialSim)}</div>
-          <input type="range" min="10" max="800" step="5" value="${initialSim}" id="simRange" class="sim-slider" aria-label="Monto a simular" />
-          <div class="quick-presets" style="justify-content:center;margin-top:4px">
-            <button type="button" class="chip" data-sim-val="25">${sym} 25</button>
-            <button type="button" class="chip" data-sim-val="50">${sym} 50</button>
-            <button type="button" class="chip" data-sim-val="100">${sym} 100</button>
-            <button type="button" class="chip" data-sim-val="250">${sym} 250</button>
-            <button type="button" class="chip" data-sim-val="500">${sym} 500</button>
+      <section class="card">
+        <div class="card-header">
+          <h3 class="card-title">Evita intereses</h3>
+          <span class="badge ${m.liquidateDebtPEN > 0 ? 'badge-danger' : 'badge-accent'}">${m.liquidateDebtPEN > 0 ? `Por cerrar: ${mask(m.liquidateDebtPEN)}` : 'Sin deudas'}</span>
+        </div>
+        <div class="cfo-compare-grid">
+          <div class="cfo-compare-box bad">
+            <span class="cfo-compare-label">Pago mínimo (6m)</span>
+            <span class="cfo-compare-val tabular">${mask(estMinCost6m)}</span>
+          </div>
+          <div class="cfo-compare-box good">
+            <span class="cfo-compare-label">Pago total</span>
+            <span class="cfo-compare-val tabular">${mask(0)}</span>
+          </div>
+        </div>
+        <div class="tcea-compare-bar" style="margin-top:10px">
+          <div style="width:${m.liquidateDebtPEN > 0 ? 78 : 0}%;background:var(--danger)"></div>
+          <div style="width:${m.liquidateDebtPEN > 0 ? 22 : 100}%;background:var(--accent)"></div>
+        </div>
+      </section>
+
+      ${
+        m.ioCard
+          ? `<section class="card">
+              ${renderBulletGraph({
+                title: `Uso de ${esc(ioShortName)}`,
+                valueLabel: `${mask(m.ioCard.balance)} / ${mask(m.ioCard.limit)}`,
+                fillPct: m.ioUtilPct,
+                targetPct: 30,
+                safeZonePct: 30,
+                color: m.ioUtilPct > 30 ? 'var(--danger)' : 'var(--accent)',
+                leftLegend: `Meta ≤ 30% (${mask(m.ioMaxAllowed)})`,
+                rightLegend: 'Paga todo al corte'
+              })}
+            </section>`
+          : ''
+      }
+
+      <section class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">¿Me alcanza?</h3>
+            ${
+              dailyRef > 0
+                ? `<span class="badge badge-primary">1 día = ${mask(dailyRef)}</span>`
+                : `<span class="badge badge-neutral">${state.currency || 'PEN'}</span>`
+            }
+          </div>
+
+          <div style="text-align:center;padding:6px 0">
+            <div class="mono tabular" id="simLiveAmount" style="font-size:2.05rem;font-weight:700">${hide ? mask(initialSim) : fmt(initialSim)}</div>
+            <input type="range" min="10" max="800" step="5" value="${initialSim}" id="simRange" class="sim-slider" aria-label="Monto a simular" />
+            <div class="quick-presets" style="justify-content:center;margin-top:4px">
+              <button type="button" class="chip" data-sim-val="25">${sym} 25</button>
+              <button type="button" class="chip" data-sim-val="50">${sym} 50</button>
+              <button type="button" class="chip" data-sim-val="100">${sym} 100</button>
+              <button type="button" class="chip" data-sim-val="250">${sym} 250</button>
+              <button type="button" class="chip" data-sim-val="500">${sym} 500</button>
+            </div>
+          </div>
+
+          <div id="cfoAuditOutput">
+            ${simRes ? renderAuditVerdict(simRes) : ''}
           </div>
         </div>
 
-        <div id="cfoAuditOutput">
-          ${simRes ? renderAuditVerdict(simRes) : ''}
-        </div>
-      </div>
+        ${renderIncomeSplitCard(hide)}
+      </section>
 
-      <div class="card">
+      <section class="card">
         <div class="card-header">
-          <h3 class="card-title">Repartir ingreso</h3>
-          <span class="badge badge-accent">Guía</span>
+          <h3 class="card-title">Plan de cierre</h3>
+          <span class="badge badge-accent">${estSaved > 0 ? `Ahorras ~${mask(estSaved)}/mes` : 'Control activo'}</span>
         </div>
-        ${paydaysHtml}
-        <div id="paydayOutput" style="margin-top:10px"></div>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">Plan de salida</h3>
-        <span class="badge badge-accent">${estSaved > 0 ? `Ahorras ~${fmt(estSaved)}/mes` : 'Control activo'}</span>
-      </div>
-      <div class="list-stack">
-        ${roadmapHtml}
-      </div>
-      <details class="apple-disclosure">
-        <summary>Cómo cerrar una tarjeta</summary>
-        <p class="kpi-sub" style="margin-top:8px">
-          Paga el total, espera 48h, pide cierre definitivo y guarda la constancia.
-        </p>
-      </details>
-    </section>
+        <div class="list-stack">
+          ${roadmapHtml}
+        </div>
+        <details class="apple-disclosure">
+          <summary>Cómo cerrar sin cobros extra</summary>
+          <p class="kpi-sub" style="margin-top:8px">
+            Paga el total facturado, espera 48h, pide cierre definitivo y guarda la constancia.
+          </p>
+        </details>
+      </section>
+    </div>
   `;
 }
 
@@ -2661,7 +3009,9 @@ function setNumpadValue(valStr) {
 
 function haptic(ms = 8) {
   try {
-    if (navigator.vibrate) navigator.vibrate(ms);
+    if (navigator.vibrate && navigator.userActivation?.hasBeenActive) {
+      navigator.vibrate(ms);
+    }
   } catch {
     // sin soporte de vibración
   }
@@ -3067,10 +3417,43 @@ function bindViewEvents() {
     };
   });
 
-  const cfoOpenPaydaysBtn = document.getElementById('cfoOpenPaydaysBtn');
-  if (cfoOpenPaydaysBtn) {
-    cfoOpenPaydaysBtn.onclick = () => openPaydaysModal();
+  const openPaydaysFromCfo = document.getElementById('openPaydaysFromCfo');
+  if (openPaydaysFromCfo) {
+    openPaydaysFromCfo.onclick = () => openPaydaysModal();
   }
+
+  const editSplitPaydaysBtn = document.getElementById('editSplitPaydaysBtn');
+  if (editSplitPaydaysBtn) {
+    editSplitPaydaysBtn.onclick = () => openPaydaysModal();
+  }
+
+  document.querySelectorAll('[data-split-payday]').forEach((btn) => {
+    btn.onclick = () => {
+      haptic();
+      updateIncomeSplitCard(btn.dataset.splitPayday);
+    };
+  });
+
+  const regSplitPaydayBtn = document.getElementById('regSplitPaydayBtn');
+  if (regSplitPaydayBtn) {
+    regSplitPaydayBtn.onclick = () => {
+      const paydays = getSortedPaydays();
+      const pd = paydays.find((p) => p.id === regSplitPaydayBtn.dataset.paydayId) || paydays[0];
+      if (!pd) return;
+      openTxModal('income', {
+        amount: pd.amount > 0 ? pd.amount : undefined,
+        desc: pd.label,
+        category: 'Sueldo'
+      });
+    };
+  }
+
+  document.querySelectorAll('[data-fc-idx]').forEach((el) => {
+    el.addEventListener('click', () => {
+      haptic();
+      updateForecastSelection(el.dataset.fcIdx);
+    });
+  });
 
   document.querySelectorAll('[data-accent-choice]').forEach((btn) => {
     btn.onclick = () => {
@@ -3414,68 +3797,11 @@ function bindViewEvents() {
   });
 
   const simRange = document.getElementById('simRange');
-  const updateSim = (val) => {
-    const amt = Number(val) || 0;
-    if (simRange) simRange.value = amt;
-    const lbl = document.getElementById('simLiveAmount');
-    if (lbl) lbl.textContent = fmt(amt);
-    const res = evaluatePurchase(state, 'Simulación', amt);
-    const out = document.getElementById('cfoAuditOutput');
-    if (res && out) {
-      out.innerHTML = renderAuditVerdict(res);
-      const cta = document.getElementById('simRegisterBtn');
-      if (cta) {
-        cta.onclick = () => openTxModal('expense', { amount: Number(cta.dataset.simRegister) || 0 });
-      }
-    }
-  };
   if (simRange) {
-    simRange.addEventListener('input', (e) => updateSim(e.target.value));
+    simRange.addEventListener('input', (e) => updateSimulator(e.target.value));
   }
   document.querySelectorAll('[data-sim-val]').forEach((chip) => {
-    chip.onclick = () => updateSim(chip.dataset.simVal);
-  });
-
-  document.querySelectorAll('[data-payday-idx]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const paydays = Array.isArray(state.paydays) ? [...state.paydays].sort((a, b) => a.day - b.day) : [];
-      const p = paydays[Number(btn.dataset.paydayIdx)];
-      const out = document.getElementById('paydayOutput');
-      if (!p || !out) return;
-      const amt = Number(p.amount) || 0;
-      const saveAmt = +(amt * 0.15).toFixed(2);
-      const m = getMetrics(state);
-      const debtAlloc = amt > 0 ? Math.min(+(amt * 0.3).toFixed(2), m.liquidateDebtPEN || 0) : 0;
-      const freeAmt = Math.max(0, +(amt - saveAmt - debtAlloc).toFixed(2));
-      const savePct = amt > 0 ? Math.round((saveAmt / amt) * 100) : 15;
-      const debtPct = amt > 0 ? Math.round((debtAlloc / amt) * 100) : 0;
-      const freePct = Math.max(0, 100 - savePct - debtPct);
-
-      out.innerHTML = `
-        <div class="verdict-box approved">
-          <strong>Día ${p.day} · ${esc(p.label)}${amt > 0 ? ` · ${fmt(amt)}` : ''}</strong>
-          <div class="split-bar">
-            ${debtPct > 0 ? `<div style="width:${debtPct}%;background:var(--primary)"></div>` : ''}
-            <div style="width:${savePct}%;background:var(--warn)"></div>
-            <div style="width:${freePct}%;background:var(--accent)"></div>
-          </div>
-          <p class="kpi-sub">
-            ${debtAlloc > 0 ? `Deuda: ${fmt(debtAlloc)} · ` : ''}Ahorro: ${fmt(saveAmt)} (${savePct}%) · Gastos: ${fmt(freeAmt)} (${freePct}%).
-          </p>
-          <button type="button" class="btn btn-sm btn-ink" style="margin-top:8px" id="regDynamicPaydayBtn">
-            ${amt > 0 ? `Registrar ${fmt(amt)}` : 'Registrar ingreso'}
-          </button>
-        </div>`;
-      const regBtn = document.getElementById('regDynamicPaydayBtn');
-      if (regBtn) {
-        regBtn.onclick = () =>
-          openTxModal('income', {
-            amount: amt > 0 ? amt : undefined,
-            desc: p.label,
-            category: 'Sueldo'
-          });
-      }
-    });
+    chip.onclick = () => updateSimulator(chip.dataset.simVal);
   });
 
   const txSearch = document.getElementById('txSearch');
@@ -3640,19 +3966,65 @@ function bindViewEvents() {
   }
 }
 
+function updateSimulator(val) {
+  const amt = Number(val) || 0;
+  const simRange = document.getElementById('simRange');
+  if (simRange) simRange.value = amt;
+  const lbl = document.getElementById('simLiveAmount');
+  if (lbl) lbl.textContent = state.hideBalance ? maskFmt(amt) : fmt(amt);
+  const res = evaluatePurchase(state, 'Simulación', amt);
+  const out = document.getElementById('cfoAuditOutput');
+  if (res && out) {
+    out.innerHTML = renderAuditVerdict(res);
+    const cta = document.getElementById('simRegisterBtn');
+    if (cta) {
+      cta.onclick = () => openTxModal('expense', { amount: Number(cta.dataset.simRegister) || 0 });
+    }
+  }
+}
+
 function renderAuditVerdict(res) {
+  const m = getMetrics(state);
+  const hide = !!state.hideBalance;
+  const remaining = Math.max(0, m.freeCashAfterUrgent - (Number(res.amount) || 0));
   const showDays = Number(state.dailyWorkRef) > 0 && res.mozoDays > 0;
+  const verdictLabels = {
+    approved: 'Sí te alcanza',
+    defer: 'Mejor espera',
+    rejected: 'No te conviene'
+  };
+  const verdictText = verdictLabels[res.cssClass] || res.verdict;
+  const safeReason = hide
+    ? res.cssClass === 'approved'
+      ? 'No afecta tus pagos ni tu reserva.'
+      : res.cssClass === 'defer'
+      ? 'Supera tu ritmo diario con deudas por cerrar.'
+      : 'Dejaría tu margen libre muy ajustado.'
+    : res.reason;
+
   return `
     <div class="verdict-box ${res.cssClass}">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <strong style="font-size:0.92rem">${res.verdict}</strong>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <strong style="font-size:0.92rem;display:inline-flex;align-items:center;gap:7px">
+          <span class="verdict-dot ${res.cssClass}" aria-hidden="true"></span>
+          <span>${esc(verdictText)}</span>
+        </strong>
         ${showDays ? `<span class="badge badge-neutral mono">${res.mozoDays.toFixed(1)} días</span>` : ''}
       </div>
-      <p class="kpi-sub" style="margin-top:6px">${res.reason}</p>
-      <p class="kpi-sub" style="margin-top:4px">Nuevo tope: <strong>${fmt(res.newDailyCap)}/día</strong></p>
+      <p class="kpi-sub" style="margin-top:6px">${esc(safeReason)}</p>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+        <div>
+          <span class="kpi-sub">Te quedan</span>
+          <div class="tabular" style="font-weight:700;font-size:0.88rem">${maskFmt(remaining)}</div>
+        </div>
+        <div style="text-align:right">
+          <span class="kpi-sub">Nuevo límite</span>
+          <div class="tabular" style="font-weight:700;font-size:0.88rem">${maskFmt(res.newDailyCap)}/día</div>
+        </div>
+      </div>
       ${
         res.cssClass !== 'rejected'
-          ? `<button type="button" class="btn btn-sm btn-ink" id="simRegisterBtn" data-sim-register="${res.amount}" style="margin-top:10px">Registrar gasto</button>`
+          ? `<button type="button" class="btn btn-sm btn-ink" id="simRegisterBtn" data-sim-register="${res.amount}" style="margin-top:10px;width:100%">Registrar gasto</button>`
           : ''
       }
     </div>

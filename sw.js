@@ -1,12 +1,12 @@
-const CACHE_NAME = 'mi-wallet-v20';
+const CACHE_NAME = 'mi-wallet-v21';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=20',
-  './app.js?v=20',
-  './auth.js?v=20',
-  './store.js?v=20',
-  './peru.js?v=20',
+  './styles.css?v=21',
+  './app.js?v=21',
+  './auth.js?v=21',
+  './store.js?v=21',
+  './peru.js?v=21',
   './manifest.json',
   './icon.svg'
 ];

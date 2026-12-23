@@ -1,4 +1,4 @@
-import { isOperating } from './peru.js?v=20';
+import { isOperating } from './peru.js?v=21';
 
 const LEGACY_STORAGE_KEY = 'cfo_tesoreria_pro_v1';
 
@@ -1590,5 +1590,331 @@ export function getSubscriptionsForMonth(state, monthKey) {
     totalScheduledPEN,
     paidPEN,
     remainingPEN
+  };
+}
+
+const SHORT_MONTHS_ES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+function formatShortDateES(dateObj) {
+  return `${dateObj.getDate()} ${SHORT_MONTHS_ES[dateObj.getMonth()]}`;
+}
+
+export function getCashFlowForecast(state, days = 30, referenceDate = new Date()) {
+  const safeRef =
+    referenceDate instanceof Date && !Number.isNaN(referenceDate.getTime())
+      ? referenceDate
+      : new Date();
+  const today = new Date(safeRef.getFullYear(), safeRef.getMonth(), safeRef.getDate());
+  const totalDays = Math.max(1, Math.round(Number(days) || 30));
+  const rate = Number(state?.usdRate) || USD_RATE_EST;
+  const startCash = +(Number(getMetrics(state).mainLiquid) || 0).toFixed(2);
+
+  const paydays = (Array.isArray(state?.paydays) ? state.paydays : [])
+    .map((p) => {
+      const rawDay = Number(p?.day);
+      const amt = +(Number(p?.amount) || 0).toFixed(2);
+      if (!Number.isFinite(rawDay) || rawDay < 1 || amt <= 0) return null;
+      return {
+        label: String(p?.label || '').trim() || `Cobro día ${Math.min(31, Math.max(1, Math.round(rawDay)))}`,
+        day: Math.min(31, Math.max(1, Math.round(rawDay))),
+        amount: amt
+      };
+    })
+    .filter(Boolean);
+
+  const activeCards = (Array.isArray(state?.accounts) ? state.accounts : [])
+    .filter((a) => a.kind === 'credit' && a.strategy !== 'cancelled')
+    .map((c) => {
+      const rawDue = Number(c?.dueDay);
+      if (!Number.isFinite(rawDue) || rawDue < 1) return null;
+      const total = +((Number(c.balance) || 0) + (Number(c.usdDebt) || 0) * rate).toFixed(2);
+      if (total <= 0.01) return null;
+      return {
+        label: String(c.name || 'Tarjeta').replace(/^Tarjeta\s+/i, ''),
+        dueDay: Math.min(31, Math.max(1, Math.round(rawDue))),
+        amount: total
+      };
+    })
+    .filter(Boolean);
+
+  const subCache = new Map();
+  const getSubsForMonthCached = (monthKey) => {
+    if (!subCache.has(monthKey)) {
+      subCache.set(monthKey, getSubscriptionsForMonth(state, monthKey).items || []);
+    }
+    return subCache.get(monthKey);
+  };
+
+  let runningBalance = startCash;
+  const points = [];
+  const allEvents = [];
+
+  for (let i = 0; i <= totalDays; i++) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const y = d.getFullYear();
+    const mIdx = d.getMonth();
+    const dayOfMonth = d.getDate();
+    const daysInMonth = new Date(y, mIdx + 1, 0).getDate();
+    const monthKey = `${y}-${String(mIdx + 1).padStart(2, '0')}`;
+    const iso = formatISODate(d);
+    const shortDate = formatShortDateES(d);
+    const events = [];
+
+    if (i >= 1) {
+      for (const p of paydays) {
+        const clampedDay = Math.min(daysInMonth, p.day);
+        if (clampedDay === dayOfMonth) {
+          events.push({ kind: 'in', label: p.label, amount: p.amount });
+        }
+      }
+
+      for (const c of activeCards) {
+        const clampedDue = Math.min(daysInMonth, c.dueDay);
+        if (clampedDue === dayOfMonth) {
+          events.push({ kind: 'out', label: c.label, amount: c.amount });
+        }
+      }
+
+      const monthSubs = getSubsForMonthCached(monthKey);
+      for (const s of monthSubs) {
+        const amt = +(Number(s.amountPEN) || 0).toFixed(2);
+        if (!s.isPaid && s.dateISO === iso && amt > 0) {
+          events.push({ kind: 'out', label: String(s.name || 'Suscripción').trim(), amount: amt });
+        }
+      }
+    }
+
+    const delta = +events
+      .reduce((sum, ev) => sum + (ev.kind === 'in' ? ev.amount : -ev.amount), 0)
+      .toFixed(2);
+
+    if (i >= 1) {
+      runningBalance = +(runningBalance + delta).toFixed(2);
+    }
+
+    points.push({
+      idx: i,
+      dateISO: iso,
+      label: shortDate,
+      balance: runningBalance,
+      delta,
+      events
+    });
+
+    events.forEach((ev, order) => {
+      if (ev.amount > 0) {
+        allEvents.push({
+          idx: i,
+          order,
+          dateISO: iso,
+          label: ev.label,
+          shortDate,
+          kind: ev.kind,
+          amount: ev.amount
+        });
+      }
+    });
+  }
+
+  let minPoint = points[0];
+  let maxPoint = points[0];
+  for (const pt of points) {
+    if (pt.balance < minPoint.balance) minPoint = pt;
+    if (pt.balance > maxPoint.balance) maxPoint = pt;
+  }
+
+  const endCash = points[points.length - 1].balance;
+  const netDelta = +(endCash - startCash).toFixed(2);
+
+  const selectedEvents =
+    allEvents.length <= 6
+      ? allEvents
+      : allEvents
+          .slice()
+          .sort((a, b) => b.amount - a.amount || a.idx - b.idx)
+          .slice(0, 6)
+          .sort((a, b) => a.idx - b.idx || a.order - b.order);
+
+  const keyEvents = selectedEvents.map(({ idx, dateISO, label, shortDate, kind, amount }) => ({
+    idx,
+    dateISO,
+    label,
+    shortDate,
+    kind,
+    amount
+  }));
+
+  return {
+    points,
+    startCash,
+    endCash,
+    netDelta,
+    minPoint,
+    maxPoint,
+    keyEvents
+  };
+}
+
+function normalizeSplitPercentages(parts, total) {
+  if (total <= 0) {
+    return { bills: 0, essentials: 0, emergency: 0, free: 0 };
+  }
+  const keys = ['bills', 'essentials', 'emergency', 'free'];
+  const entries = keys.map((k) => {
+    const val = Math.max(0, Number(parts[k]) || 0);
+    const exact = (val / total) * 100;
+    const floored = Math.floor(exact);
+    return { k, val, floored, frac: exact - floored };
+  });
+
+  let remainder = 100 - entries.reduce((sum, e) => sum + e.floored, 0);
+  const byFrac = entries
+    .slice()
+    .sort((a, b) => b.frac - a.frac || b.val - a.val);
+
+  for (const candidate of byFrac) {
+    if (remainder <= 0) break;
+    if (candidate.val <= 0) continue;
+    const target = entries.find((e) => e.k === candidate.k);
+    if (target) {
+      target.floored += 1;
+      remainder -= 1;
+    }
+  }
+
+  return {
+    bills: entries[0].floored,
+    essentials: entries[1].floored,
+    emergency: entries[2].floored,
+    free: entries[3].floored
+  };
+}
+
+export function getIncomeSplitPlan(state, payday, referenceDate = new Date()) {
+  const safeRef =
+    referenceDate instanceof Date && !Number.isNaN(referenceDate.getTime())
+      ? referenceDate
+      : new Date();
+  const today = new Date(safeRef.getFullYear(), safeRef.getMonth(), safeRef.getDate());
+  const total = Math.max(0, +(Number(payday?.amount) || 0).toFixed(2));
+
+  if (total <= 0) {
+    return {
+      payday,
+      mode: '50_30_20',
+      total: 0,
+      bills: 0,
+      essentials: 0,
+      emergency: 0,
+      free: 0,
+      billItems: [],
+      pct: { bills: 0, essentials: 0, emergency: 0, free: 0 }
+    };
+  }
+
+  const rawPaydayDay = Number(payday?.day);
+  const thisOcc =
+    Number.isFinite(rawPaydayDay) && rawPaydayDay >= 1
+      ? nextOccurrenceOfDay(Math.min(31, Math.round(rawPaydayDay)), today, false)
+      : { date: today, days: 0 };
+  const windowStartDays = thisOcc ? thisOcc.days : 0;
+
+  const configuredPaydays = (Array.isArray(state?.paydays) ? state.paydays : []).filter(
+    (p) => Number.isFinite(Number(p?.day)) && Number(p.day) >= 1 && Number(p.day) <= 31
+  );
+
+  let windowSpanDays = 30;
+  const otherPaydayDays = configuredPaydays
+    .filter((p) => {
+      if (payday?.id && p?.id) return p.id !== payday.id;
+      return Math.round(Number(p.day)) !== Math.round(rawPaydayDay);
+    })
+    .map((p) => nextOccurrenceOfDay(p.day, thisOcc ? thisOcc.date : today, true)?.days)
+    .filter((d) => Number.isFinite(d) && d > 0);
+
+  if (otherPaydayDays.length > 0) {
+    windowSpanDays = Math.min(...otherPaydayDays);
+  }
+  const windowEndDays = windowStartDays + windowSpanDays;
+
+  const radar = getPaymentRadar(state, today);
+  const candidates = (Array.isArray(radar?.items) ? radar.items : [])
+    .filter((item) => item.daysUntilDue >= windowStartDays && item.daysUntilDue < windowEndDays)
+    .sort((a, b) => {
+      const liqA = a.kind === 'credit' && a.strategy === 'liquidate' ? 0 : 1;
+      const liqB = b.kind === 'credit' && b.strategy === 'liquidate' ? 0 : 1;
+      if (liqA !== liqB) return liqA - liqB;
+      const urgA = a.daysUntilDue <= 3 ? 0 : 1;
+      const urgB = b.daysUntilDue <= 3 ? 0 : 1;
+      if (urgA !== urgB) return urgA - urgB;
+      if (a.daysUntilDue !== b.daysUntilDue) return a.daysUntilDue - b.daysUntilDue;
+      return b.amount - a.amount;
+    });
+
+  const billItems = [];
+  let remainingToAllocate = total;
+  for (const item of candidates) {
+    if (remainingToAllocate <= 0.005) break;
+    const itemAmt = +(Number(item.amount) || 0).toFixed(2);
+    if (itemAmt <= 0) continue;
+    const allocated = +Math.min(itemAmt, remainingToAllocate).toFixed(2);
+    billItems.push({
+      id: item.id,
+      kind: item.kind,
+      name: item.name,
+      dueDay: item.dueDay,
+      dueDateISO: item.dueDateISO,
+      daysUntilDue: item.daysUntilDue,
+      strategy: item.strategy,
+      fullAmount: itemAmt,
+      amount: allocated,
+      partial: allocated < itemAmt - 0.005
+    });
+    remainingToAllocate = +Math.max(0, remainingToAllocate - allocated).toFixed(2);
+  }
+
+  const bills = +Math.min(
+    total,
+    billItems.reduce((s, x) => s + x.amount, 0)
+  ).toFixed(2);
+  const rem = Math.max(0, +(total - bills).toFixed(2));
+
+  if (bills === 0) {
+    const essentials = +(total * 0.5).toFixed(2);
+    const emergency = +(total * 0.2).toFixed(2);
+    const free = Math.max(0, +(total - essentials - emergency).toFixed(2));
+    return {
+      payday,
+      mode: '50_30_20',
+      total,
+      bills: 0,
+      essentials,
+      emergency,
+      free,
+      billItems: [],
+      pct: { bills: 0, essentials: 50, emergency: 20, free: 30 }
+    };
+  }
+
+  const metrics = getMetrics(state);
+  const emergencyGap = Math.max(0, (Number(state?.emergencyGoal) || 0) - (Number(metrics.emergencyFund) || 0));
+  const emergency = +(
+    Math.min(
+      rem * 0.2,
+      emergencyGap > 0 ? Math.max(rem * 0.15, Math.min(emergencyGap, rem * 0.25)) : rem * 0.15
+    )
+  ).toFixed(2);
+  const free = Math.max(0, +(rem - emergency).toFixed(2));
+
+  return {
+    payday,
+    mode: 'obligations',
+    total,
+    bills,
+    essentials: 0,
+    emergency,
+    free,
+    billItems,
+    pct: normalizeSplitPercentages({ bills, essentials: 0, emergency, free }, total)
   };
 }
