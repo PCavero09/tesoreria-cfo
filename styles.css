@@ -3090,3 +3090,16 @@ details.apple-disclosure summary {
     animation: none !important;
   }
 }
+
+/* Shared utility row for detail sheets, budgets & compact cards */
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wallet-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+}

@@ -1,4 +1,4 @@
-import { isOperating } from './peru.js?v=17';
+import { isOperating } from './peru.js?v=18';
 
 const LEGACY_STORAGE_KEY = 'cfo_tesoreria_pro_v1';
 

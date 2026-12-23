@@ -10,7 +10,7 @@ import {
   registerUser,
   toggleUserActive,
   updatePassword
-} from './auth.js?v=17';
+} from './auth.js?v=18';
 
 import {
   BANKS,
@@ -23,7 +23,7 @@ import {
   getWalletStats,
   isOperating,
   parseWalletMessage
-} from './peru.js?v=17';
+} from './peru.js?v=18';
 
 import {
   CATEGORIES,
@@ -48,7 +48,7 @@ import {
   deleteSubscription,
   toggleSubscriptionPaid,
   getSubscriptionsForMonth
-} from './store.js?v=17';
+} from './store.js?v=18';
 
 let session = null;
 let state = createInitialState();
